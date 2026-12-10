@@ -104,9 +104,11 @@ export function App() {
     eyeBlinkR: 0,
   });
 
+  const stageRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cameraStartingRef = useRef(false);
 
   const rendererRef = useRef<Live2DWebGLRenderer | null>(null);
   const physicsRef = useRef<Live2DPhysicsEngine>(new Live2DPhysicsEngine());
@@ -549,14 +551,27 @@ export function App() {
   }, [drawLandmarksOverlay]);
 
   const startWebcam = useCallback(async () => {
-    if (!videoRef.current) return;
+    if (cameraStartingRef.current) return;
+    let videoEl = videoRef.current;
+    if (!videoEl) {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      videoEl = videoRef.current;
+    }
+    if (!videoEl) {
+      const msg = '摄像头预览元素未就绪，请重试';
+      setTelemetry((prev) => ({ ...prev, active: false, faceDetected: false, error: msg }));
+      showToast(msg);
+      return;
+    }
+    cameraStartingRef.current = true;
     setCameraStarting(true);
     setCameraStartStage('请求摄像头权限...');
     setTelemetry((prev) => ({ ...prev, error: undefined }));
     try {
-      await trackerRef.current.start(videoRef.current, (stage) => {
+      await trackerRef.current.start(videoEl, (stage) => {
         setCameraStartStage(stage);
       });
+      if (!trackerRef.current.isRunning()) return;
       setTrackingMode('webcam');
       setTelemetry((prev) => ({ ...prev, active: true, error: undefined }));
       showToast(t.toastTrackingOn);
@@ -568,6 +583,7 @@ export function App() {
       }
       showToast(msg || t.toastCameraFailed);
     } finally {
+      cameraStartingRef.current = false;
       setCameraStarting(false);
       setCameraStartStage(null);
     }
@@ -575,6 +591,9 @@ export function App() {
 
   const stopWebcam = useCallback(() => {
     trackerRef.current.stop();
+    cameraStartingRef.current = false;
+    setCameraStarting(false);
+    setCameraStartStage(null);
     setTelemetry((prev) => ({
       ...prev,
       active: false,
@@ -589,7 +608,7 @@ export function App() {
   }, [showToast, t.toastTrackingOff]);
 
   const handleToggleCamera = useCallback(() => {
-    if (trackerRef.current.isRunning()) {
+    if (trackerRef.current.isRunning() || cameraStartingRef.current) {
       stopWebcam();
     } else {
       void startWebcam();
@@ -599,7 +618,7 @@ export function App() {
   const handleChangeMode = useCallback(
     (mode: TrackingMode) => {
       setTrackingMode(mode);
-      if (mode === 'webcam' && !trackerRef.current.isRunning()) {
+      if (mode === 'webcam' && !trackerRef.current.isRunning() && !cameraStartingRef.current) {
         if (isMobileRef.current) {
           setMobileSheet('tracking');
         }
@@ -701,15 +720,21 @@ export function App() {
     showToast('已导出 Rig 配置');
   }, [manifest, physicsConfig, showToast]);
 
-  // Desktop mouse wheel & drag pan
-  const handleStageWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.07 : 0.93;
-    setRenderOptions((prev) => ({
-      ...prev,
-      zoom: Math.max(0.55, Math.min(2.6, prev.zoom * factor)),
-    }));
-  };
+  // Desktop mouse wheel zoom (non-passive listener so preventDefault never triggers console errors)
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.07 : 0.93;
+      setRenderOptions((prev) => ({
+        ...prev,
+        zoom: Math.max(0.55, Math.min(2.6, prev.zoom * factor)),
+      }));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const handleStageMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -916,6 +941,7 @@ export function App() {
           onChangeTrackingConfig={(patch) => setTrackingConfig((c) => ({ ...c, ...patch }))}
           telemetry={telemetry}
           cameraStarting={cameraStarting}
+          cameraStartStage={cameraStartStage}
           onToggleCamera={handleToggleCamera}
           onCalibrate={() => {
             trackerRef.current.calibrateNeutral();
@@ -944,9 +970,9 @@ export function App() {
 
       {/* Full-Bleed Live2D WebGL2 Stage (Mouse + Multi-Touch Pinch/Pan/Follow) */}
       <main
+        ref={stageRef}
         className={`relative w-full h-full flex items-center justify-center touch-none cursor-grab active:cursor-grabbing ${stageBgClass}`}
         style={stageBgStyle}
-        onWheel={handleStageWheel}
         onMouseDown={handleStageMouseDown}
         onMouseMove={handleStageMouseMove}
         onMouseUp={handleStageMouseUp}

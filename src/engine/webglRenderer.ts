@@ -842,19 +842,19 @@ export class Live2DWebGLRenderer {
         const open = isLeft ? openL : openR;
         const smile = isLeft ? smileL : smileR;
         const apertureCx = isLeft ? 452.0 : 380.0;
-        const eyeXMin = isLeft ? 433.5 : 359.5;
-        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const eyeXMin = isLeft ? 433.0 : 356.0;
+        const eyeXMax = isLeft ? 476.0 : 399.0;
         const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
 
         const closeAmt = Math.max(0, Math.min(1, 1 - open));
         const wideAmt = Math.max(0, open - 1);
-        const upperArch = evalBezierPath1D(tEye, 0.36, 1.04, 1.04, 0.36);
+        const upperArch = evalBezierPath1D(tEye, 0.34, 1.04, 1.04, 0.34);
         const lowerArch = evalBezierPath1D(tEye, 0.16, 1.0, 1.0, 0.16);
-        const upperDrop = closeAmt * 12.6 * upperArch - wideAmt * 2.2 * upperArch - smile * 0.45 * upperArch;
-        const lowerLift = closeAmt * 3.2 * lowerArch + smile * 3.5 * lowerArch;
+        const upperDrop = closeAmt * 13.8 * upperArch - wideAmt * 2.2 * upperArch - smile * 0.45 * upperArch;
+        const lowerLift = closeAmt * 3.6 * lowerArch + smile * 3.8 * lowerArch;
 
-        const topY = 228.8;
-        const botY = 245.2;
+        const topY = 230.4;
+        const botY = 247.8;
         const desiredTopY = topY + upperDrop;
         const desiredBotY = botY - lowerLift;
         const meetY = desiredTopY * 0.72 + desiredBotY * 0.28;
@@ -946,20 +946,20 @@ export class Live2DWebGLRenderer {
         const open = isLeft ? openL : openR;
         const smile = isLeft ? smileL : smileR;
         const apertureCx = isLeft ? 452.0 : 380.0;
-        const eyeXMin = isLeft ? 433.5 : 359.5;
-        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const eyeXMin = isLeft ? 433.0 : 356.0;
+        const eyeXMax = isLeft ? 476.0 : 399.0;
         const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
 
         const closeAmt = Math.max(0, Math.min(1, 1 - open));
         const wideAmt = Math.max(0, open - 1);
-        const upperArch = evalBezierPath1D(tEye, 0.36, 1.04, 1.04, 0.36);
-        y += closeAmt * 12.6 * upperArch - wideAmt * 2.2 * upperArch - smile * 0.45 * upperArch;
+        const upperArch = evalBezierPath1D(tEye, 0.34, 1.04, 1.04, 0.34);
+        y += closeAmt * 13.8 * upperArch - wideAmt * 2.2 * upperArch - smile * 0.45 * upperArch;
 
-        // Gentle outer cat-eye wing micro-flutter (restrained so the lash arch never warps!)
+        // Gentle outer cat-eye wing micro-flutter (restrained so the sleek tail stays smooth!)
         const outerT = isLeft ? tEye : 1 - tEye;
-        const wingWeight = smoothstep(0.55, 1.0, outerT);
-        y += p.ParamLashWiggle * 0.55 * wingWeight;
-        x += p.ParamLashWiggle * 0.20 * wingWeight * (isLeft ? 1 : -1);
+        const wingWeight = smoothstep(0.60, 1.0, outerT);
+        y += p.ParamLashWiggle * 0.45 * wingWeight;
+        x += p.ParamLashWiggle * 0.16 * wingWeight * (isLeft ? 1 : -1);
 
         const sideSign = isLeft ? 1 : -1;
         x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
@@ -969,13 +969,13 @@ export class Live2DWebGLRenderer {
         const open = isLeft ? openL : openR;
         const smile = isLeft ? smileL : smileR;
         const apertureCx = isLeft ? 452.0 : 380.0;
-        const eyeXMin = isLeft ? 433.5 : 359.5;
-        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const eyeXMin = isLeft ? 433.0 : 356.0;
+        const eyeXMax = isLeft ? 476.0 : 399.0;
         const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
 
         const closeAmt = Math.max(0, Math.min(1, 1 - open));
         const lowerArch = evalBezierPath1D(tEye, 0.16, 1.0, 1.0, 0.16);
-        y -= closeAmt * 3.2 * lowerArch + smile * 3.5 * lowerArch;
+        y -= closeAmt * 3.6 * lowerArch + smile * 3.8 * lowerArch;
 
         const sideSign = isLeft ? 1 : -1;
         x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
@@ -985,14 +985,14 @@ export class Live2DWebGLRenderer {
         const open = isLeft ? openL : openR;
         const smile = isLeft ? smileL : smileR;
         const apertureCx = isLeft ? 452.0 : 380.0;
-        const eyeXMin = isLeft ? 433.5 : 359.5;
-        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const eyeXMin = isLeft ? 433.0 : 356.0;
+        const eyeXMax = isLeft ? 476.0 : 399.0;
         const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
 
         const closeAmt = Math.max(0, Math.min(1, 1 - open));
         const wideAmt = Math.max(0, open - 1);
-        const upperArch = evalBezierPath1D(tEye, 0.36, 1.04, 1.04, 0.36);
-        y += (closeAmt * 12.6 * upperArch - wideAmt * 2.2 * upperArch - smile * 0.45 * upperArch) * 0.78;
+        const upperArch = evalBezierPath1D(tEye, 0.34, 1.04, 1.04, 0.34);
+        y += (closeAmt * 13.8 * upperArch - wideAmt * 2.2 * upperArch - smile * 0.45 * upperArch) * 0.78;
 
         const sideSign = isLeft ? 1 : -1;
         x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
@@ -1001,13 +1001,13 @@ export class Live2DWebGLRenderer {
         const isLeft = id === 'eye_L_closed';
         const smile = isLeft ? smileL : smileR;
         const apertureCx = isLeft ? 452.0 : 380.0;
-        const eyeXMin = isLeft ? 433.5 : 359.5;
-        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const eyeXMin = isLeft ? 433.0 : 356.0;
+        const eyeXMax = isLeft ? 476.0 : 399.0;
         const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
 
-        // Neutral blink sits low/relaxed (~239.2); happy smile arches gracefully upward (~234.5)
-        const arch = evalBezierPath1D(tEye, 0.25, 1.05, 1.05, 0.25);
-        y += (0.72 - smile) * 4.4 * arch;
+        // Neutral blink sits low/relaxed (~241); happy smile arches gracefully upward (~235.5)
+        const arch = evalBezierPath1D(tEye, 0.24, 1.05, 1.05, 0.24);
+        y += (0.76 - smile) * 4.8 * arch;
 
         const sideSign = isLeft ? 1 : -1;
         x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
@@ -1242,7 +1242,7 @@ export class Live2DWebGLRenderer {
         gl.disable(gl.STENCIL_TEST);
       }
 
-      // Anime Pass 2: Crisp Translucent "透眉" Over-Bangs Pass (eyebrows only — no eyelash double-draw ghosting!)
+      // Anime Pass 2: Crisp Translucent "透眉 & 透眼尾" Over-Bangs Pass (matches master_front.png cat-eye tips!)
       if (part.meta.id === 'hair_bangs') {
         gl.enable(gl.STENCIL_TEST);
         gl.clear(gl.STENCIL_BUFFER_BIT);
@@ -1255,11 +1255,19 @@ export class Live2DWebGLRenderer {
         gl.stencilFunc(gl.EQUAL, 1, 0xff);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
 
-        for (const bid of ['brow_R', 'brow_L']) {
+        const overBangsLayers: Array<[string, number]> = [
+          ['brow_R', 0.65],
+          ['brow_L', 0.65],
+          ['eye_R_lashes_upper', 0.72],
+          ['eye_L_lashes_upper', 0.72],
+          ['eye_R_closed', 0.72],
+          ['eye_L_closed', 0.72],
+        ];
+        for (const [bid, mult] of overBangsLayers) {
           const bp = this.partMap.get(bid);
           const bst = bp ? states.get(bid) : null;
           if (bp && bp.meta.visible && bst && bst.opacity > 0.02) {
-            this.drawPartMesh(bp, bst.opacity * 0.65, 0, 0, 0, 0);
+            this.drawPartMesh(bp, bst.opacity * mult, 0, 0, 0, 0);
           }
         }
 

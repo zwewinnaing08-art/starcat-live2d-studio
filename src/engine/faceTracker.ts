@@ -9,11 +9,32 @@ interface CalibrationOffsets {
   mouthOpen: number;
 }
 
-const WASM_LOCAL = './mediapipe/wasm';
-const WASM_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm';
-const MODEL_LOCAL = './mediapipe/face_landmarker.task';
-const MODEL_CDN =
-  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+interface BlobVisionFileset {
+  wasmLoaderPath: string;
+  wasmBinaryPath: string;
+}
+
+const TASKS_VISION_VERSION = '0.10.35';
+const WASM_BASES = [
+  () => new URL('./mediapipe/wasm', document.baseURI).href.replace(/\/$/, ''),
+  () => `https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VISION_VERSION}/wasm`,
+  () => `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VISION_VERSION}/wasm`,
+  () => `https://unpkg.com/@mediapipe/tasks-vision@${TASKS_VISION_VERSION}/wasm`,
+];
+const MODEL_URLS = [
+  () => new URL('./mediapipe/face_landmarker.task', document.baseURI).href,
+  () =>
+    'https://fastly.jsdelivr.net/gh/zwewinnaing08-art/starcat-live2d-studio@main/public/mediapipe/face_landmarker.task',
+  () =>
+    'https://cdn.jsdelivr.net/gh/zwewinnaing08-art/starcat-live2d-studio@main/public/mediapipe/face_landmarker.task',
+  () =>
+    'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+];
+
+// Module-level caches so stopping/restarting tracking or switching GPU->CPU NEVER re-downloads!
+let cachedBlobFileset: BlobVisionFileset | null = null;
+let cachedModelBuffer: Uint8Array | null = null;
+let createInFlight: Promise<void> = Promise.resolve();
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -35,28 +56,171 @@ function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMsg: string): Pr
   });
 }
 
-async function fetchModelBuffer(
+async function fetchBytesWithProgress(
+  url: string,
+  timeoutMs: number,
+  minBytes: number,
+  onBytes?: (loaded: number, total: number) => void
+): Promise<Uint8Array> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal, cache: 'force-cache' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const total = Number(res.headers.get('content-length') || 0);
+    if (!res.body) {
+      const buf = new Uint8Array(await res.arrayBuffer());
+      if (buf.byteLength < minBytes) throw new Error('资源文件不完整');
+      onBytes?.(buf.byteLength, total || buf.byteLength);
+      return buf;
+    }
+
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let loaded = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        onBytes?.(loaded, total);
+      }
+    }
+    if (loaded < minBytes) throw new Error('资源文件不完整');
+
+    const out = new Uint8Array(loaded);
+    let offset = 0;
+    for (const c of chunks) {
+      out.set(c, offset);
+      offset += c.byteLength;
+    }
+    return out;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function ensureWasmBlobFileset(
+  onProgress?: (stage: string) => void
+): Promise<BlobVisionFileset> {
+  if (cachedBlobFileset) return cachedBlobFileset;
+
+  let simd = true;
+  try {
+    simd = await FilesetResolver.isSimdSupported();
+  } catch {
+    simd = true;
+  }
+  const stem = simd ? 'vision_wasm_internal' : 'vision_wasm_nosimd_internal';
+  const sourceLabels = ['本地源', 'Fastly CDN', 'jsDelivr CDN', 'unpkg CDN'];
+  let lastErr: unknown = null;
+
+  for (let i = 0; i < WASM_BASES.length; i++) {
+    const base = WASM_BASES[i]();
+    const label = sourceLabels[i] ?? '备用源';
+    try {
+      onProgress?.(`下载面捕引擎 (${label})...`);
+      const jsBytes = await fetchBytesWithProgress(
+        `${base}/${stem}.js`,
+        20_000,
+        50_000
+      );
+      const wasmBytes = await fetchBytesWithProgress(
+        `${base}/${stem}.wasm`,
+        45_000,
+        2_000_000,
+        (loaded, total) => {
+          const mb = (loaded / 1_048_576).toFixed(1);
+          const totalMb = total > 0 ? (total / 1_048_576).toFixed(1) : '11.1';
+          onProgress?.(`下载面捕引擎 ${mb}/${totalMb}MB...`);
+        }
+      );
+
+      const jsUrl = URL.createObjectURL(
+        new Blob([jsBytes as Uint8Array<ArrayBuffer>], { type: 'text/javascript' })
+      );
+      const wasmUrl = URL.createObjectURL(
+        new Blob([wasmBytes as Uint8Array<ArrayBuffer>], { type: 'application/wasm' })
+      );
+      cachedBlobFileset = { wasmLoaderPath: jsUrl, wasmBinaryPath: wasmUrl };
+      return cachedBlobFileset;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[FaceTracker] WASM download failed from ${base}:`, err);
+    }
+  }
+
+  throw new Error(
+    `面捕 WASM 引擎加载失败（请检查网络连接后重试）：${lastErr instanceof Error ? lastErr.message : String(lastErr)}`
+  );
+}
+
+async function ensureModelBuffer(
   onProgress?: (stage: string) => void
 ): Promise<Uint8Array> {
-  const tryFetch = async (url: string, label: string, timeoutMs: number): Promise<Uint8Array> => {
-    onProgress?.(label);
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  if (cachedModelBuffer) return cachedModelBuffer;
+
+  const sourceLabels = ['本地', 'Fastly 镜像', 'jsDelivr 镜像', '官方源'];
+  let lastErr: unknown = null;
+  for (let i = 0; i < MODEL_URLS.length; i++) {
+    const url = MODEL_URLS[i]();
+    const label = sourceLabels[i] ?? '备用源';
     try {
-      const res = await fetch(url, { signal: controller.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength < 100_000) throw new Error('模型文件不完整');
-      return new Uint8Array(buf);
-    } finally {
-      window.clearTimeout(timer);
+      onProgress?.(`加载面捕模型 (${label})...`);
+      const bytes = await fetchBytesWithProgress(url, 35_000, 500_000, (loaded, total) => {
+        const mb = (loaded / 1_048_576).toFixed(1);
+        const totalMb = total > 0 ? (total / 1_048_576).toFixed(1) : '3.6';
+        onProgress?.(`加载面捕模型 ${mb}/${totalMb}MB...`);
+      });
+      cachedModelBuffer = bytes;
+      return bytes;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[FaceTracker] Model download failed from ${url}:`, err);
     }
-  };
+  }
+
+  throw new Error(
+    `面捕模型下载失败（请检查网络）：${lastErr instanceof Error ? lastErr.message : String(lastErr)}`
+  );
+}
+
+/**
+ * Serialized FaceLandmarker creation so two calls NEVER race on global `self.ModuleFactory`.
+ * Because WASM & model are already in memory (Blob URLs + Uint8Array), init finishes in ~1-2s!
+ */
+async function createLandmarkerSerialized(
+  fileset: BlobVisionFileset,
+  modelBuffer: Uint8Array,
+  delegate: 'GPU' | 'CPU',
+  timeoutMs: number
+): Promise<FaceLandmarker> {
+  const prev = createInFlight;
+  let release!: () => void;
+  createInFlight = new Promise<void>((r) => {
+    release = r;
+  });
+  await prev;
 
   try {
-    return await tryFetch(MODEL_LOCAL, '加载面捕模型 (3.6MB)...', 22_000);
-  } catch {
-    return await tryFetch(MODEL_CDN, '切换备用源加载面捕模型...', 22_000);
+    return await withTimeout(
+      FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetBuffer: modelBuffer.slice(),
+          delegate,
+        },
+        outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: true,
+        runningMode: 'VIDEO',
+        numFaces: 1,
+      }),
+      timeoutMs,
+      `${delegate} 推理引擎初始化超时`
+    );
+  } finally {
+    release();
   }
 }
 
@@ -93,18 +257,24 @@ function matrixToEulerDeg(m: Float32Array | number[]): { yaw: number; pitch: num
 
 /**
  * Commercial VBridger-style ARKit 52 Blendshape Tracker powered by MediaPipe + One-Euro Filters.
- * Hardened for desktop & mobile browsers:
- * - Step-by-step progress callbacks
- * - Strict per-stage timeouts (never hangs forever on "Starting...")
- * - Automatic desktop getUserMedia fallback for USB & virtual cameras
- * - Local -> CDN dual fallback for MediaPipe WASM & model buffer
- * - Automatic GPU -> CPU delegate fallback (prevents WebGL2 contention hangs on desktop!)
+ * Hardened for desktop & mobile browsers (Chrome / Edge / Safari / Firefox):
+ * - Explicit pre-fetch of exact v0.10.35 WASM & model into cached Blob URLs with live MB progress
+ * - Real Local -> jsDelivr -> unpkg fallback (zero dead fallback code, zero version ABI mismatch)
+ * - Serialized ModuleFactory guard (prevents concurrent init corruption)
+ * - Automatic GPU -> CPU fallback BOTH at startup warmup AND during live inference
+ * - Strictly monotonic integer timestamps & non-zero video frame guards
  */
 export class WebcamFaceTracker {
   private landmarker: FaceLandmarker | null = null;
+  private activeDelegate: 'GPU' | 'CPU' = 'CPU';
+  private switchingToCpu = false;
+  private consecutiveDetectErrors = 0;
+  private lastDetectTimestampMs = 0;
+
   private video: HTMLVideoElement | null = null;
   private stream: MediaStream | null = null;
   private running = false;
+  private startSessionId = 0;
   private lastVideoTime = -1;
   private lastStepMs = performance.now();
   private frameCounter = 0;
@@ -117,11 +287,85 @@ export class WebcamFaceTracker {
   private smoothed: Partial<ParamValues> = {};
   private latestLandmarks: Array<{ x: number; y: number; z: number }> = [];
 
+  private nextTimestampMs(now: number): number {
+    const ts = Math.max(this.lastDetectTimestampMs + 1, Math.floor(now));
+    this.lastDetectTimestampMs = ts;
+    return ts;
+  }
+
+  private async initLandmarkerWithFallback(
+    videoEl: HTMLVideoElement,
+    onProgress?: (stage: string) => void
+  ): Promise<void> {
+    if (this.landmarker) return;
+
+    const fileset = await ensureWasmBlobFileset(onProgress);
+    const modelBuffer = await ensureModelBuffer(onProgress);
+
+    // Safari / Firefox WebGL OffscreenCanvas delegates often fail or contend with our live WebGL2 stage;
+    // SIMD CPU runs 30-60 FPS cleanly with zero GPU context conflicts. On Chromium we test GPU + warmup first!
+    const ua = navigator.userAgent;
+    const isSafariOrFirefox =
+      (/Safari/i.test(ua) && !/Chrome|Chromium|Edg/i.test(ua)) || /Firefox/i.test(ua);
+
+    if (!isSafariOrFirefox) {
+      onProgress?.('初始化推理引擎 (GPU)...');
+      try {
+        const gpuLm = await createLandmarkerSerialized(fileset, modelBuffer, 'GPU', 10_000);
+        // Verify 1-frame GPU inference warmup right now before declaring success!
+        if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+          gpuLm.detectForVideo(videoEl, this.nextTimestampMs(performance.now()));
+        }
+        this.landmarker = gpuLm;
+        this.activeDelegate = 'GPU';
+        this.consecutiveDetectErrors = 0;
+        return;
+      } catch (gpuErr) {
+        console.warn('[FaceTracker] GPU delegate unavailable or warmup failed, falling back to SIMD CPU:', gpuErr);
+      }
+    }
+
+    onProgress?.('初始化兼容推理引擎 (CPU)...');
+    this.landmarker = await createLandmarkerSerialized(fileset, modelBuffer, 'CPU', 15_000);
+    this.activeDelegate = 'CPU';
+    this.consecutiveDetectErrors = 0;
+  }
+
+  private async hotFallbackToCpu(): Promise<void> {
+    if (this.switchingToCpu || this.activeDelegate === 'CPU') return;
+    this.switchingToCpu = true;
+    try {
+      console.warn('[FaceTracker] Switching live tracker from GPU to SIMD CPU delegate...');
+      const old = this.landmarker;
+      this.landmarker = null;
+      try {
+        old?.close();
+      } catch {
+        // Ignore close errors on broken GPU context
+      }
+      const fileset = await ensureWasmBlobFileset();
+      const modelBuffer = await ensureModelBuffer();
+      const cpuLm = await createLandmarkerSerialized(fileset, modelBuffer, 'CPU', 15_000);
+      if (this.running) {
+        this.landmarker = cpuLm;
+        this.activeDelegate = 'CPU';
+        this.consecutiveDetectErrors = 0;
+      } else {
+        cpuLm.close();
+      }
+    } catch (err) {
+      console.error('[FaceTracker] Hot fallback to CPU failed:', err);
+    } finally {
+      this.switchingToCpu = false;
+    }
+  }
+
   public async start(
     videoEl: HTMLVideoElement,
     onProgress?: (stage: string) => void
   ): Promise<void> {
     this.stop();
+    const mySession = ++this.startSessionId;
     this.video = videoEl;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -129,7 +373,7 @@ export class WebcamFaceTracker {
     }
 
     try {
-      // 1. Open camera with desktop-safe constraint fallback
+      // 1. Open camera with desktop & virtual-camera safe fallback
       onProgress?.('请求摄像头权限...');
       try {
         this.stream = await withTimeout(
@@ -153,7 +397,6 @@ export class WebcamFaceTracker {
         if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
           throw new Error('未检测到可用摄像头设备');
         }
-        // Fallback for desktop USB / OBS virtual cameras that reject facingMode or frameRate
         onProgress?.('使用兼容模式连接摄像头...');
         this.stream = await withTimeout(
           navigator.mediaDevices.getUserMedia({ video: true, audio: false }),
@@ -162,98 +405,69 @@ export class WebcamFaceTracker {
         );
       }
 
-      // 2. Attach stream & ensure video frame is actually ready
+      if (this.startSessionId !== mySession) {
+        this.stop();
+        return;
+      }
+
+      // 2. Attach stream & wait until video frame has real non-zero dimensions
       onProgress?.('等待摄像头画面就绪...');
       videoEl.muted = true;
       videoEl.playsInline = true;
+      videoEl.autoplay = true;
       videoEl.srcObject = this.stream;
 
       await withTimeout(
         new Promise<void>((resolve, reject) => {
-          if (videoEl.readyState >= 2) {
+          const isReady = () =>
+            videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0;
+          if (isReady()) {
             resolve();
             return;
           }
-          const onReady = () => {
-            cleanup();
-            resolve();
+          let pollId = 0;
+          const cleanup = () => {
+            window.clearInterval(pollId);
+            videoEl.removeEventListener('loadedmetadata', check);
+            videoEl.removeEventListener('loadeddata', check);
+            videoEl.removeEventListener('canplay', check);
+            videoEl.removeEventListener('playing', check);
+            videoEl.removeEventListener('error', onErr);
+          };
+          const check = () => {
+            if (isReady()) {
+              cleanup();
+              resolve();
+            }
           };
           const onErr = () => {
             cleanup();
             reject(new Error('摄像头视频流读取失败'));
           };
-          const cleanup = () => {
-            videoEl.removeEventListener('loadeddata', onReady);
-            videoEl.removeEventListener('canplay', onReady);
-            videoEl.removeEventListener('error', onErr);
-          };
-          videoEl.addEventListener('loadeddata', onReady, { once: true });
-          videoEl.addEventListener('canplay', onReady, { once: true });
+          videoEl.addEventListener('loadedmetadata', check);
+          videoEl.addEventListener('loadeddata', check);
+          videoEl.addEventListener('canplay', check);
+          videoEl.addEventListener('playing', check);
           videoEl.addEventListener('error', onErr, { once: true });
-          void videoEl.play().catch(() => {
-            // Autoplay promise may settle after loadeddata
-          });
+          pollId = window.setInterval(check, 80);
+          void videoEl.play().catch(() => {});
         }),
-        8_000,
-        '摄像头画面启动超时，请确认摄像头未被占用'
+        10_000,
+        '摄像头画面启动超时，请确认摄像头未被其他程序占用'
       );
       await videoEl.play().catch(() => {});
 
-      // 3. Load MediaPipe WASM & FaceLandmarker with Local -> CDN and GPU -> CPU fallbacks
-      if (!this.landmarker) {
-        onProgress?.('加载面捕引擎 WASM (首次约需数秒)...');
-        let fileset;
-        try {
-          fileset = await withTimeout(
-            FilesetResolver.forVisionTasks(WASM_LOCAL),
-            20_000,
-            '本地 WASM 加载超时'
-          );
-        } catch {
-          onProgress?.('切换 CDN 加载面捕引擎...');
-          fileset = await withTimeout(
-            FilesetResolver.forVisionTasks(WASM_CDN),
-            20_000,
-            '面捕引擎 WASM 加载超时，请检查网络连接'
-          );
-        }
+      if (this.startSessionId !== mySession) {
+        this.stop();
+        return;
+      }
 
-        const modelBuffer = await fetchModelBuffer(onProgress);
+      // 3. Pre-fetch WASM/model into cached Blob URLs & initialize FaceLandmarker cleanly
+      await this.initLandmarkerWithFallback(videoEl, onProgress);
 
-        onProgress?.('初始化推理引擎 (GPU)...');
-        try {
-          this.landmarker = await withTimeout(
-            FaceLandmarker.createFromOptions(fileset, {
-              baseOptions: {
-                modelAssetBuffer: modelBuffer.slice(),
-                delegate: 'GPU',
-              },
-              outputFaceBlendshapes: true,
-              outputFacialTransformationMatrixes: true,
-              runningMode: 'VIDEO',
-              numFaces: 1,
-            }),
-            8_000,
-            'GPU 推理初始化超时'
-          );
-        } catch (gpuErr) {
-          console.warn('[FaceTracker] GPU delegate unavailable or timed out, falling back to CPU:', gpuErr);
-          onProgress?.('切换 CPU 兼容推理引擎...');
-          this.landmarker = await withTimeout(
-            FaceLandmarker.createFromOptions(fileset, {
-              baseOptions: {
-                modelAssetBuffer: modelBuffer.slice(),
-                delegate: 'CPU',
-              },
-              outputFaceBlendshapes: true,
-              outputFacialTransformationMatrixes: true,
-              runningMode: 'VIDEO',
-              numFaces: 1,
-            }),
-            15_000,
-            '面捕推理引擎初始化超时，请刷新页面重试'
-          );
-        }
+      if (this.startSessionId !== mySession) {
+        this.stop();
+        return;
       }
 
       this.running = true;
@@ -261,6 +475,7 @@ export class WebcamFaceTracker {
       this.lastStepMs = performance.now();
       this.fpsTimestamp = performance.now();
       this.frameCounter = 0;
+      this.consecutiveDetectErrors = 0;
       this.filters.clear();
     } catch (err) {
       // Ensure camera hardware LED shuts off cleanly if startup fails at any stage!
@@ -270,9 +485,11 @@ export class WebcamFaceTracker {
   }
 
   public stop(): void {
+    this.startSessionId++;
     this.running = false;
     this.latestLandmarks = [];
     this.filters.clear();
+    this.consecutiveDetectErrors = 0;
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
@@ -298,9 +515,17 @@ export class WebcamFaceTracker {
   public step(
     config: FaceTrackingConfig
   ): { params: Partial<ParamValues> | null; telemetry: TrackingTelemetry } {
-    if (!this.running || !this.video || !this.landmarker || this.video.readyState < 2) {
+    if (
+      !this.running ||
+      !this.video ||
+      !this.landmarker ||
+      this.switchingToCpu ||
+      this.video.readyState < 2 ||
+      this.video.videoWidth === 0 ||
+      this.video.videoHeight === 0
+    ) {
       return {
-        params: null,
+        params: Object.keys(this.smoothed).length ? this.smoothed : null,
         telemetry: {
           active: this.running,
           fps: this.currentFps,
@@ -347,8 +572,15 @@ export class WebcamFaceTracker {
 
     let result;
     try {
-      result = this.landmarker.detectForVideo(this.video, now);
-    } catch {
+      const ts = this.nextTimestampMs(now);
+      result = this.landmarker.detectForVideo(this.video, ts);
+      this.consecutiveDetectErrors = 0;
+    } catch (detectErr) {
+      this.consecutiveDetectErrors++;
+      console.warn('[FaceTracker] detectForVideo error:', detectErr);
+      if (this.consecutiveDetectErrors >= 3 && this.activeDelegate === 'GPU') {
+        void this.hotFallbackToCpu();
+      }
       return {
         params: Object.keys(this.smoothed).length ? this.smoothed : null,
         telemetry: {
@@ -362,6 +594,10 @@ export class WebcamFaceTracker {
           jawOpen: 0,
           eyeBlinkL: 0,
           eyeBlinkR: 0,
+          error:
+            this.consecutiveDetectErrors >= 6
+              ? '面捕推理异常，请点击停止后重新开启'
+              : undefined,
         },
       };
     }

@@ -79,6 +79,7 @@ interface MobileStudioChromeProps {
   onChangeTrackingConfig: (patch: Partial<FaceTrackingConfig>) => void;
   telemetry: TrackingTelemetry;
   cameraStarting: boolean;
+  cameraStartStage?: string | null;
   onToggleCamera: () => void;
   onCalibrate: () => void;
   onToggleAudioLipSync: () => void;
@@ -162,6 +163,7 @@ export const MobileStudioChrome: React.FC<MobileStudioChromeProps> = ({
   onChangeTrackingConfig,
   telemetry,
   cameraStarting,
+  cameraStartStage,
   onToggleCamera,
   onCalibrate,
   onToggleAudioLipSync,
@@ -199,7 +201,7 @@ export const MobileStudioChrome: React.FC<MobileStudioChromeProps> = ({
 
   const activeParams = PARAM_DEFINITIONS.filter((d) => d.group === paramGroup);
 
-  const showPiP = telemetry.active;
+  const showPiP = telemetry.active || cameraStarting;
   const pipExpanded = activeSheet === 'tracking';
 
   const handleHeaderTouchStart = (e: React.TouchEvent) => {
@@ -608,8 +610,12 @@ export const MobileStudioChrome: React.FC<MobileStudioChromeProps> = ({
                     }}
                   >
                     {telemetry.active ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
-                    <span>
-                      {cameraStarting ? t.startingCamera : telemetry.active ? t.stopTracking : t.startFrontTracking}
+                    <span className="truncate">
+                      {cameraStarting
+                        ? (cameraStartStage || t.startingCamera)
+                        : telemetry.active
+                          ? t.stopTracking
+                          : t.startFrontTracking}
                     </span>
                   </button>
                 </div>
