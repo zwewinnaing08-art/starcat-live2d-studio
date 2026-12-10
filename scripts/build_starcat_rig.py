@@ -517,77 +517,124 @@ nose_im = Image.new('RGBA', (W, H), (0, 0, 0, 0))
 ImageDraw.Draw(nose_im).ellipse([414, 255, 417, 258], fill=(215, 165, 158, 70))
 parts_rgba['nose_dot'] = cv2.GaussianBlur(np.array(nose_im), (3, 3), 0)
 
-# 11c. 18-Layer Jelly Eyes (v2 QA Polished: zero peach halo, exact almond sclera!)
-def extract_jelly_eye(side, eye_box, iris_cx, iris_cy, iris_r, is_pink):
+# 11c. 18-Layer Jelly Eyes (v3 Zero-Ghosting Precision: exact iris centers, inpainted speculars, zero hair bleed!)
+def extract_jelly_eye(side, eye_box, iris_cx, iris_cy, iris_rx, iris_ry, is_pink):
     x0, y0, x1, y1 = eye_box
-    dist_iris = np.hypot(xx - iris_cx, yy - iris_cy)
-    in_iris_core = dist_iris <= (iris_r - 1.2)
+    ell_dist = np.hypot((xx - iris_cx) / iris_rx, (yy - iris_cy) / iris_ry)
+    in_iris_core = ell_dist <= 0.92
+
+    # Helper: exclude any cool blue/purple hair pixels (B > R + 4) so outer hair strands NEVER bleed into eye parts!
+    def not_purple_hair(src_img):
+        sr = src_img[:, :, 0].astype(np.float32)
+        sg = src_img[:, :, 1].astype(np.float32)
+        sb = src_img[:, :, 2].astype(np.float32)
+        return ~((sb > sr + 4.0) & (sb > sg + 6.0))
 
     # 1. Eyelid crease (zero-halo ink line!)
+    crease_raw = ink_extract(unocc, fc, (x0 + 5, y0, x1 - 5, y0 + 10), dark_floor=7.0, dark_ceil=42.0, min_area=5)
     parts_rgba[f'eye_{side}_crease'] = keep_largest_k(
-        ink_extract(unocc, fc, (x0 + 4, y0, x1 - 4, y0 + 10), dark_floor=7.0, dark_ceil=42.0, min_area=6),
-        k=1, min_area=6
+        mask_rgba(crease_raw, not_purple_hair(unocc).astype(np.float32)),
+        k=1, min_area=5
     )
 
-    # 2. Upper & lower eyelashes (zero-halo ink extraction!)
-    all_lash_ink = ink_extract(unocc, fc, (x0, y0 + 7, x1, y1), dark_floor=16.0, dark_ceil=92.0, min_area=6)
-    upper_m = ((yy <= iris_cy + 3) & (~in_iris_core)).astype(np.float32)
-    parts_rgba[f'eye_{side}_lashes_upper'] = keep_largest_k(mask_rgba(all_lash_ink, upper_m), k=1, min_area=20)
+    # 2. Upper & lower eyelashes (zero-halo ink + strictly dark lash pixels, ZERO iris color or purple hair!)
+    all_lash_ink = ink_extract(unocc, fc, (x0, y0 + 7, x1, y1), dark_floor=18.0, dark_ceil=94.0, min_area=6)
+    warm_lash_m = not_purple_hair(unocc).astype(np.float32)
+    ur, ug, ub = unocc[:, :, 0].astype(np.float32), unocc[:, :, 1].astype(np.float32), unocc[:, :, 2].astype(np.float32)
+    ulum = 0.299 * ur + 0.587 * ug + 0.114 * ub
+    # Exclude bright saturated pink/gold iris pixels completely from upper eyelashes!
+    is_iris_hue = ((ur - ug > 50.0) & (ur > 130.0)) | ((ur - ub > 68.0) & (ug > 100.0))
+    not_iris_pixels = (ell_dist > 1.15) | ((ulum < 118.0) & (~is_iris_hue))
+    upper_m = ((yy <= iris_cy + 0.5) & not_iris_pixels).astype(np.float32) * warm_lash_m
+    parts_rgba[f'eye_{side}_lashes_upper'] = keep_largest_k(mask_rgba(all_lash_ink, upper_m), k=1, min_area=18)
 
-    lower_m = ((yy >= iris_cy + 7) & (~in_iris_core)).astype(np.float32)
-    parts_rgba[f'eye_{side}_lashes_lower'] = keep_components(mask_rgba(all_lash_ink, lower_m), min_area=6)
+    # Lower lash strictly beneath the iris (avoid outer hair strands!)
+    lower_x_ok = (xx >= x0 + 6) & (xx <= x1 - 6)
+    lower_m = ((yy >= iris_cy + 7) & lower_x_ok & (ell_dist > 0.96)).astype(np.float32) * warm_lash_m
+    parts_rgba[f'eye_{side}_lashes_lower'] = keep_components(mask_rgba(all_lash_ink, lower_m), min_area=5)
 
-    # 3. Sclera (EXACT tight almond eye opening matching unocc aperture, ZERO lower bleed!)
-    # Measure horizontal span of upper lashes to fit exact eye width
+    # 3. Sclera (tight almond aperture strictly matching the lash span, ZERO bleed!)
     u_ys, u_xs = np.where(parts_rgba[f'eye_{side}_lashes_upper'][:, :, 3] > 80)
-    ex_min = int(u_xs.min()) + 3 if len(u_xs) else int(iris_cx - 17)
-    ex_max = int(u_xs.max()) - 3 if len(u_xs) else int(iris_cx + 17)
-    ey_top = int(iris_cy - 8)
-    ey_bot = int(iris_cy + 9)
+    ex_min = int(u_xs.min()) + 3 if len(u_xs) else int(iris_cx - 16)
+    ex_max = int(u_xs.max()) - 3 if len(u_xs) else int(iris_cx + 16)
+    ey_top = int(round(iris_cy - 7.5))
+    ey_bot = int(round(iris_cy + 8.5))
     sclera_im = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     ImageDraw.Draw(sclera_im).ellipse([ex_min, ey_top, ex_max, ey_bot], fill=(250, 245, 250, 255))
     sclera_arr = np.array(sclera_im, dtype=np.float32)
-    # Soft top cool-lavender eyelid shadow on upper 45% of sclera
-    shadow_t = np.clip((iris_cy - 0.5 - yy) / 7.5, 0.0, 1.0)
-    sclera_arr[:, :, 0] -= shadow_t * 26.0
-    sclera_arr[:, :, 1] -= shadow_t * 32.0
-    sclera_arr[:, :, 2] -= shadow_t * 14.0
-    # Smooth AA edge
+    shadow_t = np.clip((iris_cy - 0.5 - yy) / 7.0, 0.0, 1.0)
+    sclera_arr[:, :, 0] -= shadow_t * 24.0
+    sclera_arr[:, :, 1] -= shadow_t * 30.0
+    sclera_arr[:, :, 2] -= shadow_t * 12.0
     sclera_arr[:, :, 3] = cv2.GaussianBlur(sclera_arr[:, :, 3], (3, 3), 0)
     parts_rgba[f'eye_{side}_sclera'] = np.clip(sclera_arr, 0, 255).astype(np.uint8)
 
-    # 4. Iris (crisp heterochromia jewel iris!)
-    iris_soft = np.clip((iris_r + 1.2 - dist_iris) / 2.0, 0.0, 1.0)
-    parts_rgba[f'eye_{side}_iris'] = mask_rgba(unocc, iris_soft)
+    # 4. Pure Jewel Iris (tight exact ellipse, ZERO sclera crescent, ZERO baked upper-lash strip, ZERO double catchlight!)
+    # Crop local patch around iris to cleanly inpaint baked white specular dots & dark top lash band
+    px0, py0 = int(iris_cx - 14), int(iris_cy - 14)
+    px1, py1 = int(iris_cx + 15), int(iris_cy + 15)
+    patch = unocc[py0:py1, px0:px1, :3].copy()
+    ph, pw = patch.shape[:2]
+    pr, pg, pb = patch[:, :, 0].astype(np.float32), patch[:, :, 1].astype(np.float32), patch[:, :, 2].astype(np.float32)
+    plum = 0.299 * pr + 0.587 * pg + 0.114 * pb
+    psat = np.maximum(np.maximum(pr, pg), pb) - np.minimum(np.minimum(pr, pg), pb)
+    pyy, pxx = np.mgrid[0:ph, 0:pw]
+    lcx, lcy = iris_cx - px0, iris_cy - py0
+    # Mask out baked bright white catchlight dots (high lum & low sat) AND top dark lash pixels (y < lcy - 5 & low lum)
+    baked_hl = ((plum > 218) & (psat < 75) & (np.hypot(pxx - lcx, pyy - lcy) < iris_rx * 0.88)).astype(np.uint8)
+    baked_top_lash = ((pyy < lcy - 5.0) & (plum < 115)).astype(np.uint8)
+    inpaint_m = cv2.dilate((baked_hl | baked_top_lash), np.ones((3, 3), np.uint8), iterations=1)
+    patch_clean = cv2.inpaint(patch, inpaint_m * 255, 3, cv2.INPAINT_TELEA)
 
-    # 5. Glossy Main & Sub Highlights
+    # Also ensure upper rim of iris has rich jewel tone (not dark brown lash) so looking down shows clean iris!
+    iris_rgb_full = unocc[:, :, :3].copy()
+    iris_rgb_full[py0:py1, px0:px1] = patch_clean
+    iris_soft = np.clip((1.02 - ell_dist) / 0.16, 0.0, 1.0)
+    # Exclude any bright white sclera pixel right at the outer rim of the iris ellipse
+    full_lum = 0.299 * iris_rgb_full[:, :, 0].astype(np.float32) + 0.587 * iris_rgb_full[:, :, 1].astype(np.float32) + 0.114 * iris_rgb_full[:, :, 2].astype(np.float32)
+    full_sat = np.maximum(np.maximum(iris_rgb_full[:, :, 0], iris_rgb_full[:, :, 1]), iris_rgb_full[:, :, 2]).astype(np.float32) - np.minimum(np.minimum(iris_rgb_full[:, :, 0], iris_rgb_full[:, :, 1]), iris_rgb_full[:, :, 2]).astype(np.float32)
+    rim_sclera = (ell_dist > 0.72) & (full_lum > 205) & (full_sat < 42)
+    iris_soft = iris_soft * (~rim_sclera).astype(np.float32)
+    iris_soft = cv2.GaussianBlur(iris_soft, (3, 3), 0)
+
+    iris_out = np.zeros((H, W, 4), dtype=np.uint8)
+    iris_out[:, :, :3] = iris_rgb_full
+    iris_out[:, :, 3] = np.clip(iris_soft * 255.0, 0, 255).astype(np.uint8)
+    parts_rgba[f'eye_{side}_iris'] = iris_out
+
+    # 5. Glossy Main & Sub Highlights (now the SOLE crisp speculars — zero double highlight!)
     hl_main = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(hl_main).ellipse([iris_cx - 7, iris_cy - 7, iris_cx - 1, iris_cy - 1], fill=(255, 255, 255, 245))
+    hx, hy = int(round(iris_cx - 3.5)), int(round(iris_cy - 3.0))
+    ImageDraw.Draw(hl_main).ellipse([hx - 2, hy - 2, hx + 2, hy + 2], fill=(255, 255, 255, 245))
     parts_rgba[f'eye_{side}_highlight_main'] = cv2.GaussianBlur(np.array(hl_main), (3, 3), 0)
 
     hl_sub = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(hl_sub).ellipse([iris_cx + 2, iris_cy + 2, iris_cx + 6, iris_cy + 6], fill=(255, 248, 255, 220) if is_pink else (255, 252, 225, 220))
+    sx, sy = int(round(iris_cx + 3.5)), int(round(iris_cy + 3.5))
+    ImageDraw.Draw(hl_sub).ellipse([sx - 1, sy - 1, sx + 2, sy + 2], fill=(255, 248, 255, 215) if is_pink else (255, 252, 225, 215))
     parts_rgba[f'eye_{side}_highlight_sub'] = cv2.GaussianBlur(np.array(hl_sub), (3, 3), 0)
 
     # 6. Starry Eye Overlay
     star_im = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(star_im).ellipse([iris_cx - 8, iris_cy - 8, iris_cx + 8, iris_cy + 8], fill=(255, 190, 240, 165) if is_pink else (255, 232, 150, 165))
+    ImageDraw.Draw(star_im).ellipse([iris_cx - 7, iris_cy - 7, iris_cx + 7, iris_cy + 7], fill=(255, 190, 240, 165) if is_pink else (255, 232, 150, 165))
     star_arr = cv2.GaussianBlur(np.array(star_im), (7, 7), 0)
     star_core = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     cx, cy = int(round(iris_cx)), int(round(iris_cy))
-    star_pts = [(cx, cy - 8), (cx + 2, cy - 2), (cx + 8, cy), (cx + 2, cy + 2), (cx, cy + 8), (cx - 2, cy + 2), (cx - 8, cy), (cx - 2, cy - 2)]
+    star_pts = [(cx, cy - 7), (cx + 2, cy - 2), (cx + 7, cy), (cx + 2, cy + 2), (cx, cy + 7), (cx - 2, cy + 2), (cx - 7, cy), (cx - 2, cy - 2)]
     ImageDraw.Draw(star_core).polygon(star_pts, fill=(255, 255, 255, 250))
     parts_rgba[f'eye_{side}_starry'] = alpha_composite(star_arr, np.array(star_core))
 
-    # 7. Closed Smiling Eye (zero-halo ink extraction from pass2_happy!)
-    closed_ink = ink_extract(happy, fc, (x0, 223, x1, 246), dark_floor=16.0, dark_ceil=82.0, min_area=12)
-    # Exclude any blue bangs tip pixel
-    not_bangs = ~(happy[:, :, 2].astype(np.float32) > happy[:, :, 0].astype(np.float32) + 8)
-    parts_rgba[f'eye_{side}_closed'] = keep_largest_k(mask_rgba(closed_ink, not_bangs.astype(np.float32)), k=1, min_area=15)
+    # 7. Closed Smiling Eye (zero-halo ink + strictly ZERO purple hair strands or outer hair curls!)
+    closed_x0 = x0 + (3 if side == 'R' else 1)
+    closed_x1 = x1 - (1 if side == 'R' else 5)
+    closed_ink = ink_extract(happy, fc, (closed_x0, 224, closed_x1, 245), dark_floor=18.0, dark_ceil=84.0, min_area=10)
+    parts_rgba[f'eye_{side}_closed'] = keep_largest_k(
+        mask_rgba(closed_ink, not_purple_hair(happy).astype(np.float32)),
+        k=1, min_area=15
+    )
 
 
-extract_jelly_eye('R', (354, 214, 404, 252), iris_cx=382, iris_cy=237, iris_r=10.8, is_pink=True)
-extract_jelly_eye('L', (428, 214, 478, 252), iris_cx=450, iris_cy=237, iris_r=10.8, is_pink=False)
+extract_jelly_eye('R', (359, 214, 402, 251), iris_cx=384.0, iris_cy=237.5, iris_rx=8.6, iris_ry=9.2, is_pink=True)
+extract_jelly_eye('L', (430, 214, 473, 251), iris_cx=448.0, iris_cy=237.5, iris_rx=8.6, iris_ry=9.2, is_pink=False)
 
 # -------------------------------------------------------------------------
 # 12. 6-LAYER STENCIL MOUTH (v2 ZERO-HALO POLISH)
@@ -752,8 +799,8 @@ rig_manifest = {
     'canvasHeight': H,
     'headPivot': norm(416, 294),
     'neckPivot': norm(416, 326),
-    'eyeLCenter': norm(450, 237),
-    'eyeRCenter': norm(382, 237),
+    'eyeLCenter': norm(448, 237.5),
+    'eyeRCenter': norm(384, 237.5),
     'mouthCenter': norm(416, 279),
     'parts': manifest_parts,
 }

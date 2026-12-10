@@ -12,12 +12,12 @@
     0.26121794871794873
   ],
   "eyeLCenter": [
-    0.5408653846153846,
-    0.18990384615384615
+    0.5384615384615384,
+    0.19030448717948717
   ],
   "eyeRCenter": [
-    0.45913461538461536,
-    0.18990384615384615
+    0.46153846153846156,
+    0.19030448717948717
   ],
   "mouthCenter": [
     0.5,
@@ -919,10 +919,10 @@
       "meshRows": 8,
       "src": "./model/parts/eye_R_sclera.png",
       "bounds": {
-        "x": 350,
-        "y": 222,
-        "w": 53,
-        "h": 32
+        "x": 355,
+        "y": 223,
+        "w": 48,
+        "h": 31
       },
       "visible": true,
       "opacity": 1
@@ -941,10 +941,10 @@
       "meshRows": 8,
       "src": "./model/parts/eye_R_iris.png",
       "bounds": {
-        "x": 365,
-        "y": 220,
-        "w": 35,
-        "h": 35
+        "x": 369,
+        "y": 222,
+        "w": 31,
+        "h": 32
       },
       "visible": true,
       "opacity": 1,
@@ -964,10 +964,10 @@
       "meshRows": 4,
       "src": "./model/parts/eye_R_highlight_main.png",
       "bounds": {
-        "x": 368,
-        "y": 223,
-        "w": 21,
-        "h": 21
+        "x": 371,
+        "y": 225,
+        "w": 19,
+        "h": 19
       },
       "visible": true,
       "opacity": 1,
@@ -987,10 +987,10 @@
       "meshRows": 4,
       "src": "./model/parts/eye_R_highlight_sub.png",
       "bounds": {
-        "x": 377,
-        "y": 232,
-        "w": 19,
-        "h": 19
+        "x": 380,
+        "y": 233,
+        "w": 18,
+        "h": 18
       },
       "visible": true,
       "opacity": 1,
@@ -1010,10 +1010,10 @@
       "meshRows": 6,
       "src": "./model/parts/eye_R_starry.png",
       "bounds": {
-        "x": 366,
-        "y": 221,
-        "w": 33,
-        "h": 33
+        "x": 369,
+        "y": 222,
+        "w": 31,
+        "h": 31
       },
       "visible": true,
       "opacity": 1,
@@ -1033,10 +1033,10 @@
       "meshRows": 4,
       "src": "./model/parts/eye_R_lashes_lower.png",
       "bounds": {
-        "x": 348,
-        "y": 238,
-        "w": 50,
-        "h": 20
+        "x": 367,
+        "y": 239,
+        "w": 31,
+        "h": 16
       },
       "visible": true,
       "opacity": 1
@@ -1055,10 +1055,10 @@
       "meshRows": 6,
       "src": "./model/parts/eye_R_lashes_upper.png",
       "bounds": {
-        "x": 348,
-        "y": 215,
-        "w": 58,
-        "h": 32
+        "x": 353,
+        "y": 216,
+        "w": 53,
+        "h": 29
       },
       "visible": true,
       "opacity": 1
@@ -1099,10 +1099,10 @@
       "meshRows": 6,
       "src": "./model/parts/eye_R_closed.png",
       "bounds": {
-        "x": 351,
-        "y": 217,
-        "w": 53,
-        "h": 35
+        "x": 356,
+        "y": 225,
+        "w": 48,
+        "h": 26
       },
       "visible": true,
       "opacity": 1
@@ -1122,9 +1122,9 @@
       "src": "./model/parts/eye_L_sclera.png",
       "bounds": {
         "x": 428,
-        "y": 222,
-        "w": 54,
-        "h": 32
+        "y": 223,
+        "w": 49,
+        "h": 31
       },
       "visible": true,
       "opacity": 1
@@ -1144,9 +1144,9 @@
       "src": "./model/parts/eye_L_iris.png",
       "bounds": {
         "x": 433,
-        "y": 220,
-        "w": 35,
-        "h": 35
+        "y": 222,
+        "w": 31,
+        "h": 32
       },
       "visible": true,
       "opacity": 1,
@@ -1166,10 +1166,10 @@
       "meshRows": 4,
       "src": "./model/parts/eye_L_highlight_main.png",
       "bounds": {
-        "x": 436,
-        "y": 223,
-        "w": 21,
-        "h": 21
+        "x": 435,
+        "y": 225,
+        "w": 19,
+        "h": 19
       },
       "visible": true,
       "opacity": 1,
@@ -1189,10 +1189,10 @@
       "meshRows": 4,
       "src": "./model/parts/eye_L_highlight_sub.png",
       "bounds": {
-        "x": 445,
-        "y": 232,
-        "w": 19,
-        "h": 19
+        "x": 444,
+        "y": 233,
+        "w": 18,
+        "h": 18
       },
       "visible": true,
       "opacity": 1,
@@ -1212,10 +1212,10 @@
       "meshRows": 6,
       "src": "./model/parts/eye_L_starry.png",
       "bounds": {
-        "x": 434,
-        "y": 221,
-        "w": 33,
-        "h": 33
+        "x": 433,
+        "y": 222,
+        "w": 31,
+        "h": 31
       },
       "visible": true,
       "opacity": 1,
@@ -1235,10 +1235,10 @@
       "meshRows": 4,
       "src": "./model/parts/eye_L_lashes_lower.png",
       "bounds": {
-        "x": 434,
-        "y": 238,
-        "w": 48,
-        "h": 20
+        "x": 435,
+        "y": 239,
+        "w": 27,
+        "h": 16
       },
       "visible": true,
       "opacity": 1
@@ -1258,9 +1258,9 @@
       "src": "./model/parts/eye_L_lashes_upper.png",
       "bounds": {
         "x": 426,
-        "y": 215,
-        "w": 58,
-        "h": 32
+        "y": 216,
+        "w": 53,
+        "h": 29
       },
       "visible": true,
       "opacity": 1
@@ -1302,9 +1302,9 @@
       "src": "./model/parts/eye_L_closed.png",
       "bounds": {
         "x": 428,
-        "y": 217,
-        "w": 53,
-        "h": 35
+        "y": 226,
+        "w": 46,
+        "h": 25
       },
       "visible": true,
       "opacity": 1

@@ -31,6 +31,7 @@ interface TrackingDockProps {
   onChangeTrackingConfig: (patch: Partial<FaceTrackingConfig>) => void;
   telemetry: TrackingTelemetry;
   cameraStarting: boolean;
+  cameraStartStage?: string | null;
   onToggleCamera: () => void;
   onCalibrate: () => void;
   onToggleAudioLipSync: () => void;
@@ -48,6 +49,7 @@ export const TrackingDock: React.FC<TrackingDockProps> = ({
   onChangeTrackingConfig,
   telemetry,
   cameraStarting,
+  cameraStartStage,
   onToggleCamera,
   onCalibrate,
   onToggleAudioLipSync,
@@ -214,10 +216,10 @@ export const TrackingDock: React.FC<TrackingDockProps> = ({
           )}
 
           {!telemetry.active && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center">
               <VideoOff className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] opacity-70" />
               <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
-                {t.cameraOff}
+                {cameraStarting && cameraStartStage ? cameraStartStage : t.cameraOff}
               </span>
             </div>
           )}
@@ -240,7 +242,7 @@ export const TrackingDock: React.FC<TrackingDockProps> = ({
           type="button"
           onClick={onToggleCamera}
           disabled={cameraStarting}
-          className="md3-interactive w-full h-8.5 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          className="md3-interactive w-full h-8.5 px-3 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
           style={{
             background: telemetry.active
               ? 'var(--md-sys-color-error-container)'
@@ -248,12 +250,16 @@ export const TrackingDock: React.FC<TrackingDockProps> = ({
             color: telemetry.active
               ? 'var(--md-sys-color-on-error-container)'
               : 'var(--md-sys-color-on-primary)',
-            opacity: cameraStarting ? 0.7 : 1,
+            opacity: cameraStarting ? 0.78 : 1,
           }}
         >
-          {telemetry.active ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
-          <span>
-            {cameraStarting ? t.startingCamera : telemetry.active ? t.stopTracking : t.startTracking}
+          {telemetry.active ? <VideoOff className="w-3.5 h-3.5 shrink-0" /> : <Video className="w-3.5 h-3.5 shrink-0" />}
+          <span className="truncate">
+            {cameraStarting
+              ? (cameraStartStage || t.startingCamera)
+              : telemetry.active
+                ? t.stopTracking
+                : t.startTracking}
           </span>
         </button>
 

@@ -10,10 +10,54 @@ interface CalibrationOffsets {
 }
 
 const WASM_LOCAL = './mediapipe/wasm';
+const WASM_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm';
 const MODEL_LOCAL = './mediapipe/face_landmarker.task';
+const MODEL_CDN =
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMsg: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(timeoutMsg)), ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function fetchModelBuffer(
+  onProgress?: (stage: string) => void
+): Promise<Uint8Array> {
+  const tryFetch = async (url: string, label: string, timeoutMs: number): Promise<Uint8Array> => {
+    onProgress?.(label);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength < 100_000) throw new Error('模型文件不完整');
+      return new Uint8Array(buf);
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+
+  try {
+    return await tryFetch(MODEL_LOCAL, '加载面捕模型 (3.6MB)...', 22_000);
+  } catch {
+    return await tryFetch(MODEL_CDN, '切换备用源加载面捕模型...', 22_000);
+  }
 }
 
 function matrixToEulerDeg(m: Float32Array | number[]): { yaw: number; pitch: number; roll: number } {
@@ -49,6 +93,12 @@ function matrixToEulerDeg(m: Float32Array | number[]): { yaw: number; pitch: num
 
 /**
  * Commercial VBridger-style ARKit 52 Blendshape Tracker powered by MediaPipe + One-Euro Filters.
+ * Hardened for desktop & mobile browsers:
+ * - Step-by-step progress callbacks
+ * - Strict per-stage timeouts (never hangs forever on "Starting...")
+ * - Automatic desktop getUserMedia fallback for USB & virtual cameras
+ * - Local -> CDN dual fallback for MediaPipe WASM & model buffer
+ * - Automatic GPU -> CPU delegate fallback (prevents WebGL2 contention hangs on desktop!)
  */
 export class WebcamFaceTracker {
   private landmarker: FaceLandmarker | null = null;
@@ -67,7 +117,10 @@ export class WebcamFaceTracker {
   private smoothed: Partial<ParamValues> = {};
   private latestLandmarks: Array<{ x: number; y: number; z: number }> = [];
 
-  public async start(videoEl: HTMLVideoElement): Promise<void> {
+  public async start(
+    videoEl: HTMLVideoElement,
+    onProgress?: (stage: string) => void
+  ): Promise<void> {
     this.stop();
     this.video = videoEl;
 
@@ -75,39 +128,145 @@ export class WebcamFaceTracker {
       throw new Error('当前浏览器环境不支持摄像头访问（需要 HTTPS 或 localhost）');
     }
 
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-        facingMode: 'user',
-        frameRate: { ideal: 30 },
-      },
-      audio: false,
-    });
+    try {
+      // 1. Open camera with desktop-safe constraint fallback
+      onProgress?.('请求摄像头权限...');
+      try {
+        this.stream = await withTimeout(
+          navigator.mediaDevices.getUserMedia({
+            video: {
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+              facingMode: 'user',
+              frameRate: { ideal: 30 },
+            },
+            audio: false,
+          }),
+          15_000,
+          '摄像头权限请求超时，请检查浏览器地址栏是否拦截了摄像头权限'
+        );
+      } catch (firstErr) {
+        const name = firstErr instanceof Error ? firstErr.name : '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          throw new Error('未授予摄像头权限，请在浏览器地址栏允许访问摄像头');
+        }
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          throw new Error('未检测到可用摄像头设备');
+        }
+        // Fallback for desktop USB / OBS virtual cameras that reject facingMode or frameRate
+        onProgress?.('使用兼容模式连接摄像头...');
+        this.stream = await withTimeout(
+          navigator.mediaDevices.getUserMedia({ video: true, audio: false }),
+          12_000,
+          '摄像头连接超时，可能正被其他软件（如微信/OBS/会议软件）占用'
+        );
+      }
 
-    videoEl.srcObject = this.stream;
-    await videoEl.play();
+      // 2. Attach stream & ensure video frame is actually ready
+      onProgress?.('等待摄像头画面就绪...');
+      videoEl.muted = true;
+      videoEl.playsInline = true;
+      videoEl.srcObject = this.stream;
 
-    if (!this.landmarker) {
-      const fileset = await FilesetResolver.forVisionTasks(WASM_LOCAL);
-      this.landmarker = await FaceLandmarker.createFromOptions(fileset, {
-        baseOptions: {
-          modelAssetPath: MODEL_LOCAL,
-          delegate: 'GPU',
-        },
-        outputFaceBlendshapes: true,
-        outputFacialTransformationMatrixes: true,
-        runningMode: 'VIDEO',
-        numFaces: 1,
-      });
+      await withTimeout(
+        new Promise<void>((resolve, reject) => {
+          if (videoEl.readyState >= 2) {
+            resolve();
+            return;
+          }
+          const onReady = () => {
+            cleanup();
+            resolve();
+          };
+          const onErr = () => {
+            cleanup();
+            reject(new Error('摄像头视频流读取失败'));
+          };
+          const cleanup = () => {
+            videoEl.removeEventListener('loadeddata', onReady);
+            videoEl.removeEventListener('canplay', onReady);
+            videoEl.removeEventListener('error', onErr);
+          };
+          videoEl.addEventListener('loadeddata', onReady, { once: true });
+          videoEl.addEventListener('canplay', onReady, { once: true });
+          videoEl.addEventListener('error', onErr, { once: true });
+          void videoEl.play().catch(() => {
+            // Autoplay promise may settle after loadeddata
+          });
+        }),
+        8_000,
+        '摄像头画面启动超时，请确认摄像头未被占用'
+      );
+      await videoEl.play().catch(() => {});
+
+      // 3. Load MediaPipe WASM & FaceLandmarker with Local -> CDN and GPU -> CPU fallbacks
+      if (!this.landmarker) {
+        onProgress?.('加载面捕引擎 WASM (首次约需数秒)...');
+        let fileset;
+        try {
+          fileset = await withTimeout(
+            FilesetResolver.forVisionTasks(WASM_LOCAL),
+            20_000,
+            '本地 WASM 加载超时'
+          );
+        } catch {
+          onProgress?.('切换 CDN 加载面捕引擎...');
+          fileset = await withTimeout(
+            FilesetResolver.forVisionTasks(WASM_CDN),
+            20_000,
+            '面捕引擎 WASM 加载超时，请检查网络连接'
+          );
+        }
+
+        const modelBuffer = await fetchModelBuffer(onProgress);
+
+        onProgress?.('初始化推理引擎 (GPU)...');
+        try {
+          this.landmarker = await withTimeout(
+            FaceLandmarker.createFromOptions(fileset, {
+              baseOptions: {
+                modelAssetBuffer: modelBuffer.slice(),
+                delegate: 'GPU',
+              },
+              outputFaceBlendshapes: true,
+              outputFacialTransformationMatrixes: true,
+              runningMode: 'VIDEO',
+              numFaces: 1,
+            }),
+            8_000,
+            'GPU 推理初始化超时'
+          );
+        } catch (gpuErr) {
+          console.warn('[FaceTracker] GPU delegate unavailable or timed out, falling back to CPU:', gpuErr);
+          onProgress?.('切换 CPU 兼容推理引擎...');
+          this.landmarker = await withTimeout(
+            FaceLandmarker.createFromOptions(fileset, {
+              baseOptions: {
+                modelAssetBuffer: modelBuffer.slice(),
+                delegate: 'CPU',
+              },
+              outputFaceBlendshapes: true,
+              outputFacialTransformationMatrixes: true,
+              runningMode: 'VIDEO',
+              numFaces: 1,
+            }),
+            15_000,
+            '面捕推理引擎初始化超时，请刷新页面重试'
+          );
+        }
+      }
+
+      this.running = true;
+      this.lastVideoTime = -1;
+      this.lastStepMs = performance.now();
+      this.fpsTimestamp = performance.now();
+      this.frameCounter = 0;
+      this.filters.clear();
+    } catch (err) {
+      // Ensure camera hardware LED shuts off cleanly if startup fails at any stage!
+      this.stop();
+      throw err;
     }
-
-    this.running = true;
-    this.lastVideoTime = -1;
-    this.lastStepMs = performance.now();
-    this.fpsTimestamp = performance.now();
-    this.frameCounter = 0;
-    this.filters.clear();
   }
 
   public stop(): void {
@@ -186,7 +345,27 @@ export class WebcamFaceTracker {
       this.fpsTimestamp = now;
     }
 
-    const result = this.landmarker.detectForVideo(this.video, now);
+    let result;
+    try {
+      result = this.landmarker.detectForVideo(this.video, now);
+    } catch {
+      return {
+        params: Object.keys(this.smoothed).length ? this.smoothed : null,
+        telemetry: {
+          active: true,
+          fps: this.currentFps,
+          faceDetected: false,
+          confidence: 0,
+          headYaw: 0,
+          headPitch: 0,
+          headRoll: 0,
+          jawOpen: 0,
+          eyeBlinkL: 0,
+          eyeBlinkR: 0,
+        },
+      };
+    }
+
     const hasFace = result.faceLandmarks && result.faceLandmarks.length > 0;
 
     if (!hasFace) {
@@ -318,8 +497,6 @@ export class WebcamFaceTracker {
       ParamCheek: cheek,
     };
 
-    // Per-channel One-Euro Adaptive Low-Pass Filtering
-    // Higher config.smoothing -> lower minCutoff (silky steady), lower smoothing -> higher minCutoff (snappy)
     const baseMinCutoff = 0.65 + (1 - config.smoothing) * 3.8;
     const baseBeta = 0.02 + (1 - config.smoothing) * 0.14;
 

@@ -87,6 +87,7 @@ export function App() {
   const [uiParams, setUiParams] = useState<ParamValues>(() => createDefaultParams());
   const [renderFps, setRenderFps] = useState(60);
   const [cameraStarting, setCameraStarting] = useState(false);
+  const [cameraStartStage, setCameraStartStage] = useState<string | null>(null);
   const [audioActive, setAudioActive] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -550,18 +551,25 @@ export function App() {
   const startWebcam = useCallback(async () => {
     if (!videoRef.current) return;
     setCameraStarting(true);
+    setCameraStartStage('请求摄像头权限...');
     setTelemetry((prev) => ({ ...prev, error: undefined }));
     try {
-      await trackerRef.current.start(videoRef.current);
+      await trackerRef.current.start(videoRef.current, (stage) => {
+        setCameraStartStage(stage);
+      });
       setTrackingMode('webcam');
       setTelemetry((prev) => ({ ...prev, active: true, error: undefined }));
       showToast(t.toastTrackingOn);
     } catch (err) {
       const msg = err instanceof Error ? err.message : t.toastCameraFailed;
       setTelemetry((prev) => ({ ...prev, active: false, faceDetected: false, error: msg }));
-      showToast(t.toastCameraFailed);
+      if (trackingModeRef.current === 'webcam') {
+        setTrackingMode('cursor');
+      }
+      showToast(msg || t.toastCameraFailed);
     } finally {
       setCameraStarting(false);
+      setCameraStartStage(null);
     }
   }, [showToast, t.toastCameraFailed, t.toastTrackingOn]);
 
@@ -853,6 +861,7 @@ export function App() {
             onChangeTrackingConfig={(patch) => setTrackingConfig((c) => ({ ...c, ...patch }))}
             telemetry={telemetry}
             cameraStarting={cameraStarting}
+            cameraStartStage={cameraStartStage}
             onToggleCamera={handleToggleCamera}
             onCalibrate={() => {
               trackerRef.current.calibrateNeutral();

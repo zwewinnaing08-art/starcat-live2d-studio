@@ -456,17 +456,22 @@ export class Live2DWebGLRenderer {
     const mouthX = Math.max(-1, Math.min(1, p.ParamMouthX));
     const cheekPuff = Math.max(0, Math.min(1, p.ParamCheekPuff));
 
+    // Smoothstep helper for crisp zero-ghosting blink switch (no muddy double-eyelash overlap!)
+    const smoothstep = (e0: number, e1: number, x: number): number => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
     const closedFactorL = Math.max(
-      openL < 0.32 ? (0.32 - openL) / 0.32 : 0,
-      smileL > 0.76 && openL < 0.45 ? (smileL - 0.76) / 0.24 : 0
+      smoothstep(0.18, 0.06, openL),
+      smileL > 0.78 && openL < 0.28 ? smoothstep(0.28, 0.14, openL) : 0
     );
     const closedFactorR = Math.max(
-      openR < 0.32 ? (0.32 - openR) / 0.32 : 0,
-      smileR > 0.76 && openR < 0.45 ? (smileR - 0.76) / 0.24 : 0
+      smoothstep(0.18, 0.06, openR),
+      smileR > 0.78 && openR < 0.28 ? smoothstep(0.28, 0.14, openR) : 0
     );
 
-    if (id === 'eye_L_closed') opacity *= Math.min(1, closedFactorL);
-    if (id === 'eye_R_closed') opacity *= Math.min(1, closedFactorR);
+    if (id === 'eye_L_closed') opacity *= closedFactorL;
+    if (id === 'eye_R_closed') opacity *= closedFactorR;
     if (
       id === 'eye_L_sclera' ||
       id === 'eye_L_iris' ||
@@ -475,7 +480,7 @@ export class Live2DWebGLRenderer {
       id === 'eye_L_lashes_upper' ||
       id === 'eye_L_lashes_lower'
     ) {
-      opacity *= Math.max(0, 1 - closedFactorL * 1.15);
+      opacity *= Math.max(0, 1 - closedFactorL);
     }
     if (
       id === 'eye_R_sclera' ||
@@ -485,7 +490,7 @@ export class Live2DWebGLRenderer {
       id === 'eye_R_lashes_upper' ||
       id === 'eye_R_lashes_lower'
     ) {
-      opacity *= Math.max(0, 1 - closedFactorR * 1.15);
+      opacity *= Math.max(0, 1 - closedFactorR);
     }
     if (id === 'eye_L_starry') opacity *= starry * Math.max(0, 1 - closedFactorL * 1.2);
     if (id === 'eye_R_starry') opacity *= starry * Math.max(0, 1 - closedFactorR * 1.2);
@@ -898,7 +903,7 @@ export class Live2DWebGLRenderer {
         const closeAmt = Math.max(0, 1 - open);
         const wideAmt = Math.max(0, open - 1);
         const dropCurve = evalBezierPath1D(u, 0.55, 1.10, 1.10, 0.55);
-        y += closeAmt * 13.5 * dropCurve - wideAmt * 3.0 * dropCurve;
+        y += closeAmt * 8.8 * dropCurve - wideAmt * 2.5 * dropCurve;
 
         if (smile > 0.01) {
           const smileArc = evalBezierPath1D(u, 0.15, -0.42, -0.42, 0.15);
@@ -1146,7 +1151,7 @@ export class Live2DWebGLRenderer {
         this.drawPartMesh(part, st.opacity, st.ledGlow, st.cheekBlush, st.sparkleBoost, 0);
       }
 
-      // Anime Pass 1: Dynamic Forehead Cast Shadow from Bangs (clipped strictly inside face_base!)
+      // Anime Pass 1: Subtle Forehead Cast Shadow from Bangs (clipped strictly inside face_base!)
       if (part.meta.id === 'face_base' && bangsPart && bangsPart.meta.visible) {
         gl.enable(gl.STENCIL_TEST);
         gl.clear(gl.STENCIL_BUFFER_BIT);
@@ -1158,11 +1163,11 @@ export class Live2DWebGLRenderer {
         gl.colorMask(true, true, true, true);
         gl.stencilFunc(gl.EQUAL, 1, 0xff);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-        this.drawPartMesh(bangsPart, 0.18 * bangsPart.meta.opacity, 0, 0, 0, 3, -axNorm * 3.5, 8);
+        this.drawPartMesh(bangsPart, 0.12 * bangsPart.meta.opacity, 0, 0, 0, 3, -axNorm * 2.5, 5);
         gl.disable(gl.STENCIL_TEST);
       }
 
-      // Anime Pass 2: Translucent "透眉 & 透眼" Over-Bangs Pass (clipped strictly inside hair_bangs!)
+      // Anime Pass 2: Crisp Translucent "透眉" Over-Bangs Pass (eyebrows only — no eyelash double-draw ghosting!)
       if (part.meta.id === 'hair_bangs') {
         gl.enable(gl.STENCIL_TEST);
         gl.clear(gl.STENCIL_BUFFER_BIT);
@@ -1175,27 +1180,11 @@ export class Live2DWebGLRenderer {
         gl.stencilFunc(gl.EQUAL, 1, 0xff);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
 
-        const lashThroughIds = [
-          'eye_R_lashes_upper',
-          'eye_L_lashes_upper',
-          'eye_R_crease',
-          'eye_L_crease',
-          'eye_R_closed',
-          'eye_L_closed',
-        ];
-        for (const tid of lashThroughIds) {
-          const tp = this.partMap.get(tid);
-          const tst = tp ? states.get(tid) : null;
-          if (tp && tp.meta.visible && tst && tst.opacity > 0.02) {
-            this.drawPartMesh(tp, tst.opacity * 0.28, 0, 0, 0, 0);
-          }
-        }
-
         for (const bid of ['brow_R', 'brow_L']) {
           const bp = this.partMap.get(bid);
           const bst = bp ? states.get(bid) : null;
           if (bp && bp.meta.visible && bst && bst.opacity > 0.02) {
-            this.drawPartMesh(bp, bst.opacity * 0.68, 0, 0, 0, 0);
+            this.drawPartMesh(bp, bst.opacity * 0.65, 0, 0, 0, 0);
           }
         }
 
