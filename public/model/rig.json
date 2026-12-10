@@ -915,8 +915,8 @@
         0.4567307692307692,
         0.1891025641025641
       ],
-      "meshCols": 8,
-      "meshRows": 8,
+      "meshCols": 12,
+      "meshRows": 10,
       "src": "./model/parts/eye_R_sclera.png",
       "bounds": {
         "x": 355,
@@ -1051,7 +1051,7 @@
         0.4567307692307692,
         0.1842948717948718
       ],
-      "meshCols": 10,
+      "meshCols": 14,
       "meshRows": 6,
       "src": "./model/parts/eye_R_lashes_upper.png",
       "bounds": {
@@ -1073,7 +1073,7 @@
         0.4567307692307692,
         0.1762820512820513
       ],
-      "meshCols": 8,
+      "meshCols": 12,
       "meshRows": 4,
       "src": "./model/parts/eye_R_crease.png",
       "bounds": {
@@ -1095,7 +1095,7 @@
         0.4567307692307692,
         0.1875
       ],
-      "meshCols": 8,
+      "meshCols": 12,
       "meshRows": 6,
       "src": "./model/parts/eye_R_closed.png",
       "bounds": {
@@ -1117,13 +1117,13 @@
         0.5432692307692307,
         0.1891025641025641
       ],
-      "meshCols": 8,
-      "meshRows": 8,
+      "meshCols": 12,
+      "meshRows": 10,
       "src": "./model/parts/eye_L_sclera.png",
       "bounds": {
-        "x": 428,
+        "x": 429,
         "y": 223,
-        "w": 49,
+        "w": 48,
         "h": 31
       },
       "visible": true,
@@ -1235,9 +1235,9 @@
       "meshRows": 4,
       "src": "./model/parts/eye_L_lashes_lower.png",
       "bounds": {
-        "x": 435,
+        "x": 434,
         "y": 239,
-        "w": 27,
+        "w": 31,
         "h": 16
       },
       "visible": true,
@@ -1253,7 +1253,7 @@
         0.5432692307692307,
         0.1842948717948718
       ],
-      "meshCols": 10,
+      "meshCols": 14,
       "meshRows": 6,
       "src": "./model/parts/eye_L_lashes_upper.png",
       "bounds": {
@@ -1275,13 +1275,13 @@
         0.5432692307692307,
         0.1762820512820513
       ],
-      "meshCols": 8,
+      "meshCols": 12,
       "meshRows": 4,
       "src": "./model/parts/eye_L_crease.png",
       "bounds": {
-        "x": 432,
+        "x": 433,
         "y": 216,
-        "w": 34,
+        "w": 32,
         "h": 14
       },
       "visible": true,
@@ -1297,14 +1297,14 @@
         0.5432692307692307,
         0.1875
       ],
-      "meshCols": 8,
+      "meshCols": 12,
       "meshRows": 6,
       "src": "./model/parts/eye_L_closed.png",
       "bounds": {
         "x": 428,
-        "y": 226,
-        "w": 46,
-        "h": 25
+        "y": 225,
+        "w": 48,
+        "h": 26
       },
       "visible": true,
       "opacity": 1
@@ -1363,7 +1363,7 @@
         0.5,
         0.22275641025641027
       ],
-      "meshCols": 8,
+      "meshCols": 16,
       "meshRows": 4,
       "src": "./model/parts/mouth_closed.png",
       "bounds": {
@@ -1407,7 +1407,7 @@
         0.5,
         0.22355769230769232
       ],
-      "meshCols": 8,
+      "meshCols": 12,
       "meshRows": 8,
       "src": "./model/parts/mouth_cavity.png",
       "bounds": {
@@ -1475,7 +1475,7 @@
         0.5,
         0.22355769230769232
       ],
-      "meshCols": 8,
+      "meshCols": 12,
       "meshRows": 8,
       "src": "./model/parts/mouth_lip_open.png",
       "bounds": {

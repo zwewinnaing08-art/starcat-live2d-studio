@@ -233,6 +233,13 @@ export class Live2DWebGLRenderer {
     const images = await Promise.all(sorted.map((p) => loadImage(p.src)));
     if (this.disposed) return;
 
+    const anisoExt =
+      gl.getExtension('EXT_texture_filter_anisotropic') ||
+      gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+    const maxAniso = anisoExt
+      ? Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4)
+      : 0;
+
     for (let i = 0; i < sorted.length; i++) {
       const meta = sorted[i];
       const img = images[i];
@@ -243,6 +250,9 @@ export class Live2DWebGLRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      if (anisoExt && maxAniso > 1) {
+        gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
+      }
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
       gl.generateMipmap(gl.TEXTURE_2D);
@@ -456,18 +466,18 @@ export class Live2DWebGLRenderer {
     const mouthX = Math.max(-1, Math.min(1, p.ParamMouthX));
     const cheekPuff = Math.max(0, Math.min(1, p.ParamCheekPuff));
 
-    // Smoothstep helper for crisp zero-ghosting blink switch (no muddy double-eyelash overlap!)
+    // Tight smoothstep for crisp zero-ghosting blink switch (no muddy double-eyelash overlap!)
     const smoothstep = (e0: number, e1: number, x: number): number => {
       const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
       return t * t * (3 - 2 * t);
     };
     const closedFactorL = Math.max(
-      smoothstep(0.18, 0.06, openL),
-      smileL > 0.78 && openL < 0.28 ? smoothstep(0.28, 0.14, openL) : 0
+      smoothstep(0.11, 0.04, openL),
+      smileL > 0.78 && openL < 0.22 ? smoothstep(0.22, 0.10, openL) : 0
     );
     const closedFactorR = Math.max(
-      smoothstep(0.18, 0.06, openR),
-      smileR > 0.78 && openR < 0.28 ? smoothstep(0.28, 0.14, openR) : 0
+      smoothstep(0.11, 0.04, openR),
+      smileR > 0.78 && openR < 0.22 ? smoothstep(0.22, 0.10, openR) : 0
     );
 
     if (id === 'eye_L_closed') opacity *= closedFactorL;
@@ -494,8 +504,8 @@ export class Live2DWebGLRenderer {
     }
     if (id === 'eye_L_starry') opacity *= starry * Math.max(0, 1 - closedFactorL * 1.2);
     if (id === 'eye_R_starry') opacity *= starry * Math.max(0, 1 - closedFactorR * 1.2);
-    if (id === 'eye_L_crease') opacity *= Math.max(0.28, 1 - closedFactorL * 0.7);
-    if (id === 'eye_R_crease') opacity *= Math.max(0.28, 1 - closedFactorR * 0.7);
+    if (id === 'eye_L_crease') opacity *= Math.max(0.14, 1 - closedFactorL * 0.86);
+    if (id === 'eye_R_crease') opacity *= Math.max(0.14, 1 - closedFactorR * 0.86);
 
     // 3-Mode Mouth Crossfade
     const poutBlend = Math.max(
@@ -515,7 +525,13 @@ export class Live2DWebGLRenderer {
       opacity *= openAlpha * (1 - poutBlend * 0.96);
     }
     if (id === 'mouth_teeth') {
-      opacity *= Math.max(0.18, 1 - mouthPucker * 0.65 - mouthFunnel * 0.35);
+      // Never show teeth when smiling (either mouth-corner smile or eye-smile active)
+      const smileTeethSuppress = Math.max(
+        smoothstep(0.26, 0.50, mouthForm),
+        smoothstep(0.15, 0.38, (smileL + smileR) * 0.5)
+      );
+      opacity *=
+        (1 - smileTeethSuppress) * Math.max(0.18, 1 - mouthPucker * 0.65 - mouthFunnel * 0.35);
     }
 
     if (
@@ -590,18 +606,24 @@ export class Live2DWebGLRenderer {
       const puffX = cheekPuff * 8.5;
       const jawDrop = mouthOpen * 4.2;
       const turnCheek = ax * 4.5;
-      this.warpDx[8] = -puffX + turnCheek * 0.65;
-      this.warpDx[9] = -puffX * 0.3 + turnCheek;
-      this.warpDx[10] = puffX * 0.3 + turnCheek;
-      this.warpDx[11] = puffX + turnCheek * 0.65;
-      this.warpDy[8] = cheekPuff * 2.0;
-      this.warpDy[11] = cheekPuff * 2.0;
+      const smileCheek = Math.max(
+        0,
+        Math.min(1, (smileL + smileR) * 0.35 + Math.max(0, mouthForm - 0.25) * 0.45)
+      );
+      this.warpDx[8] = -puffX - smileCheek * 2.0 + turnCheek * 0.65;
+      this.warpDx[9] = -puffX * 0.3 - smileCheek * 0.6 + turnCheek;
+      this.warpDx[10] = puffX * 0.3 + smileCheek * 0.6 + turnCheek;
+      this.warpDx[11] = puffX + smileCheek * 2.0 + turnCheek * 0.65;
+      this.warpDy[8] = cheekPuff * 2.0 - smileCheek * 1.5;
+      this.warpDy[9] = -smileCheek * 1.1;
+      this.warpDy[10] = -smileCheek * 1.1;
+      this.warpDy[11] = cheekPuff * 2.0 - smileCheek * 1.5;
       this.warpDx[12] = -puffX * 0.4 + turnCheek * 0.22;
       this.warpDx[13] = turnCheek * 0.18;
       this.warpDx[14] = turnCheek * 0.18;
       this.warpDx[15] = puffX * 0.4 + turnCheek * 0.22;
-      this.warpDy[13] = jawDrop;
-      this.warpDy[14] = jawDrop;
+      this.warpDy[13] = jawDrop - smileCheek * 0.5;
+      this.warpDy[14] = jawDrop - smileCheek * 0.5;
     } else if (id === 'back_hair_center' || id === 'back_hair_outer_R' || id === 'back_hair_outer_L') {
       this.warpDx.fill(0);
       this.warpDy.fill(0);
@@ -819,136 +841,176 @@ export class Live2DWebGLRenderer {
         const isLeft = id === 'eye_L_sclera';
         const open = isLeft ? openL : openR;
         const smile = isLeft ? smileL : smileR;
-        const eyeCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
-        const eyeCy = (isLeft ? sharedEyeLCy : sharedEyeRCy) + 2.2;
+        const apertureCx = isLeft ? 452.0 : 380.0;
+        const eyeXMin = isLeft ? 433.5 : 359.5;
+        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
 
-        const lidScaleY = 0.06 + Math.max(0.04, open) * 0.94;
-        y = eyeCy + (y - eyeCy) * lidScaleY;
-        if (smile > 0.01 && v > 0.50) {
-          const arch = evalBezierPath1D(u, 0, 1.0, 1.0, 0);
-          y -= smile * 3.0 * arch * ((v - 0.50) / 0.50);
+        const closeAmt = Math.max(0, Math.min(1, 1 - open));
+        const wideAmt = Math.max(0, open - 1);
+        const upperArch = evalBezierPath1D(tEye, 0.36, 1.04, 1.04, 0.36);
+        const lowerArch = evalBezierPath1D(tEye, 0.16, 1.0, 1.0, 0.16);
+        const upperDrop = closeAmt * 12.6 * upperArch - wideAmt * 2.2 * upperArch - smile * 0.45 * upperArch;
+        const lowerLift = closeAmt * 3.2 * lowerArch + smile * 3.5 * lowerArch;
+
+        const topY = 228.8;
+        const botY = 245.2;
+        const desiredTopY = topY + upperDrop;
+        const desiredBotY = botY - lowerLift;
+        const meetY = desiredTopY * 0.72 + desiredBotY * 0.28;
+        const safeTopY = Math.min(desiredTopY, meetY);
+        const safeBotY = Math.max(desiredBotY, meetY);
+        if (y <= topY) {
+          y += safeTopY - topY;
+        } else if (y >= botY) {
+          y += safeBotY - botY;
+        } else {
+          const vEye = (y - topY) / (botY - topY);
+          y = safeTopY + (safeBotY - safeTopY) * vEye;
         }
 
         const sideSign = isLeft ? 1 : -1;
-        x = eyeCx + (x - eyeCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
+        x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'eye_L_iris' || id === 'eye_R_iris') {
         const isLeft = id === 'eye_L_iris';
         const open = isLeft ? openL : openR;
-        const eyeCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
-        const eyeCy = isLeft ? sharedEyeLCy : sharedEyeRCy;
+        const smile = isLeft ? smileL : smileR;
+        const irisCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
+        const irisCy = isLeft ? sharedEyeLCy : sharedEyeRCy;
+        const apertureCx = isLeft ? 452.0 : 380.0;
 
-        const gazeX = p.ParamEyeBallX * 5.6 + p.ParamEyeJellyX * 0.8;
-        const gazeY = -p.ParamEyeBallY * 3.6 + p.ParamEyeJellyY * 0.65;
-        const pupilScale = open > 1.02 ? 1 - (open - 1.02) * 0.14 : 1.0;
-        const jellySquashX = 1 + p.ParamEyeJellyX * 0.032 - p.ParamEyeJellyY * 0.022;
-        const jellySquashY = 1 - p.ParamEyeJellyX * 0.022 + p.ParamEyeJellyY * 0.035;
+        const gazeX = p.ParamEyeBallX * 5.2 + p.ParamEyeJellyX * 0.55;
+        const gazeY = -p.ParamEyeBallY * 3.2 + p.ParamEyeJellyY * 0.45 - smile * 0.45;
+        const pupilScale = open > 1.02 ? 1 - (open - 1.02) * 0.12 : 1.0;
+        const jellySquashX = 1 + p.ParamEyeJellyX * 0.022 - p.ParamEyeJellyY * 0.015;
+        const jellySquashY = 1 - p.ParamEyeJellyX * 0.015 + p.ParamEyeJellyY * 0.024;
 
-        x = eyeCx + (x - eyeCx) * pupilScale * jellySquashX + gazeX;
-        y = eyeCy + (y - eyeCy) * pupilScale * jellySquashY + gazeY;
+        x = irisCx + (x - irisCx) * pupilScale * jellySquashX + gazeX;
+        y = irisCy + (y - irisCy) * pupilScale * jellySquashY + gazeY;
 
         const sideSign = isLeft ? 1 : -1;
-        x = eyeCx + (x - eyeCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
+        x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'eye_L_highlight_main' || id === 'eye_R_highlight_main') {
         const isLeft = id === 'eye_L_highlight_main';
         const open = isLeft ? openL : openR;
-        const eyeCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
-        const eyeCy = isLeft ? sharedEyeLCy : sharedEyeRCy;
+        const smile = isLeft ? smileL : smileR;
+        const irisCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
+        const irisCy = isLeft ? sharedEyeLCy : sharedEyeRCy;
+        const apertureCx = isLeft ? 452.0 : 380.0;
 
-        const gazeX = p.ParamEyeBallX * 6.0 + p.ParamEyeJellyX * 2.0;
-        const gazeY = -p.ParamEyeBallY * 3.8 + p.ParamEyeJellyY * 1.7;
-        const blinkSquishY = 0.72 + Math.min(1, open) * 0.28;
-        const blinkSpreadX = 1 + (1 - Math.min(1, open)) * 0.12;
+        const gazeX = p.ParamEyeBallX * 5.2 + p.ParamEyeJellyX * 1.15;
+        const gazeY = -p.ParamEyeBallY * 3.2 + p.ParamEyeJellyY * 0.95 - smile * 0.45;
+        const blinkSquishY = 0.80 + Math.min(1, open) * 0.20;
+        const blinkSpreadX = 1 + (1 - Math.min(1, open)) * 0.08;
 
-        x = eyeCx + (x - eyeCx) * blinkSpreadX + gazeX;
-        y = eyeCy + (y - eyeCy) * blinkSquishY + gazeY;
+        x = irisCx + (x - irisCx) * blinkSpreadX + gazeX;
+        y = irisCy + (y - irisCy) * blinkSquishY + gazeY;
 
         const sideSign = isLeft ? 1 : -1;
-        x = eyeCx + (x - eyeCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
+        x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'eye_L_highlight_sub' || id === 'eye_R_highlight_sub') {
         const isLeft = id === 'eye_L_highlight_sub';
-        const eyeCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
-        x += p.ParamEyeBallX * 5.2 - p.ParamEyeJellyX * 1.1;
-        y += -p.ParamEyeBallY * 3.4 + p.ParamEyeJellyY * 1.3;
+        const smile = isLeft ? smileL : smileR;
+        const apertureCx = isLeft ? 452.0 : 380.0;
+        x += p.ParamEyeBallX * 5.2 + p.ParamEyeJellyX * 0.85;
+        y += -p.ParamEyeBallY * 3.2 + p.ParamEyeJellyY * 0.75 - smile * 0.45;
 
         const sideSign = isLeft ? 1 : -1;
-        x = eyeCx + (x - eyeCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
+        x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'eye_L_starry' || id === 'eye_R_starry') {
         const isLeft = id === 'eye_L_starry';
-        const eyeCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
-        const eyeCy = isLeft ? sharedEyeLCy : sharedEyeRCy;
-        const twinkle = 0.88 + 0.08 * Math.sin(timeSec * 4.5 + (isLeft ? 0.8 : 0));
-        const starRot = Math.sin(timeSec * 2.2 + (isLeft ? 0.5 : 0)) * 0.08;
-        const gazeX = p.ParamEyeBallX * 5.6 + p.ParamEyeJellyX * 1.6;
-        const gazeY = -p.ParamEyeBallY * 3.6 + p.ParamEyeJellyY * 1.4;
+        const smile = isLeft ? smileL : smileR;
+        const irisCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
+        const irisCy = isLeft ? sharedEyeLCy : sharedEyeRCy;
+        const apertureCx = isLeft ? 452.0 : 380.0;
+        const twinkle = 0.90 + 0.07 * Math.sin(timeSec * 4.5 + (isLeft ? 0.8 : 0));
+        const starRot = Math.sin(timeSec * 2.2 + (isLeft ? 0.5 : 0)) * 0.07;
+        const gazeX = p.ParamEyeBallX * 5.2 + p.ParamEyeJellyX * 0.95;
+        const gazeY = -p.ParamEyeBallY * 3.2 + p.ParamEyeJellyY * 0.80 - smile * 0.45;
 
-        x = eyeCx + (x - eyeCx) * twinkle;
-        y = eyeCy + (y - eyeCy) * twinkle;
-        [x, y] = rotate2D(x, y, eyeCx, eyeCy, starRot);
+        x = irisCx + (x - irisCx) * twinkle;
+        y = irisCy + (y - irisCy) * twinkle;
+        [x, y] = rotate2D(x, y, irisCx, irisCy, starRot);
         x += gazeX;
         y += gazeY;
 
         const sideSign = isLeft ? 1 : -1;
-        x = eyeCx + (x - eyeCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
+        x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'eye_L_lashes_upper' || id === 'eye_R_lashes_upper') {
         const isLeft = id === 'eye_L_lashes_upper';
         const open = isLeft ? openL : openR;
         const smile = isLeft ? smileL : smileR;
-        const eyeCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
+        const apertureCx = isLeft ? 452.0 : 380.0;
+        const eyeXMin = isLeft ? 433.5 : 359.5;
+        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
 
-        const closeAmt = Math.max(0, 1 - open);
+        const closeAmt = Math.max(0, Math.min(1, 1 - open));
         const wideAmt = Math.max(0, open - 1);
-        const dropCurve = evalBezierPath1D(u, 0.55, 1.10, 1.10, 0.55);
-        y += closeAmt * 8.8 * dropCurve - wideAmt * 2.5 * dropCurve;
+        const upperArch = evalBezierPath1D(tEye, 0.36, 1.04, 1.04, 0.36);
+        y += closeAmt * 12.6 * upperArch - wideAmt * 2.2 * upperArch - smile * 0.45 * upperArch;
 
-        if (smile > 0.01) {
-          const smileArc = evalBezierPath1D(u, 0.15, -0.42, -0.42, 0.15);
-          y += smile * 2.2 * smileArc;
-        }
-
-        const wingWeight = isLeft ? Math.pow(u, 2.2) : Math.pow(1 - u, 2.2);
-        y += p.ParamLashWiggle * 1.8 * wingWeight;
-        x += p.ParamLashWiggle * 0.7 * wingWeight * (isLeft ? 1 : -1);
+        // Gentle outer cat-eye wing micro-flutter (restrained so the lash arch never warps!)
+        const outerT = isLeft ? tEye : 1 - tEye;
+        const wingWeight = smoothstep(0.55, 1.0, outerT);
+        y += p.ParamLashWiggle * 0.55 * wingWeight;
+        x += p.ParamLashWiggle * 0.20 * wingWeight * (isLeft ? 1 : -1);
 
         const sideSign = isLeft ? 1 : -1;
-        x = eyeCx + (x - eyeCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
+        x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'eye_L_lashes_lower' || id === 'eye_R_lashes_lower') {
         const isLeft = id === 'eye_L_lashes_lower';
+        const open = isLeft ? openL : openR;
         const smile = isLeft ? smileL : smileR;
-        const eyeCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
-        const arch = evalBezierPath1D(u, 0.1, 1.0, 1.0, 0.1);
-        y -= smile * 3.0 * arch;
+        const apertureCx = isLeft ? 452.0 : 380.0;
+        const eyeXMin = isLeft ? 433.5 : 359.5;
+        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
+
+        const closeAmt = Math.max(0, Math.min(1, 1 - open));
+        const lowerArch = evalBezierPath1D(tEye, 0.16, 1.0, 1.0, 0.16);
+        y -= closeAmt * 3.2 * lowerArch + smile * 3.5 * lowerArch;
 
         const sideSign = isLeft ? 1 : -1;
-        x = eyeCx + (x - eyeCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
+        x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'eye_L_crease' || id === 'eye_R_crease') {
         const isLeft = id === 'eye_L_crease';
         const open = isLeft ? openL : openR;
         const smile = isLeft ? smileL : smileR;
-        const eyeCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
-        const closeAmt = Math.max(0, 1 - open);
+        const apertureCx = isLeft ? 452.0 : 380.0;
+        const eyeXMin = isLeft ? 433.5 : 359.5;
+        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
+
+        const closeAmt = Math.max(0, Math.min(1, 1 - open));
         const wideAmt = Math.max(0, open - 1);
-        const curve = evalBezierPath1D(u, 0.5, 1.08, 1.08, 0.5);
-        y += closeAmt * 8.5 * curve - wideAmt * 3.0 * curve - smile * 1.2 * curve;
+        const upperArch = evalBezierPath1D(tEye, 0.36, 1.04, 1.04, 0.36);
+        y += (closeAmt * 12.6 * upperArch - wideAmt * 2.2 * upperArch - smile * 0.45 * upperArch) * 0.78;
 
         const sideSign = isLeft ? 1 : -1;
-        x = eyeCx + (x - eyeCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
+        x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'eye_L_closed' || id === 'eye_R_closed') {
         const isLeft = id === 'eye_L_closed';
         const smile = isLeft ? smileL : smileR;
-        const eyeCx = isLeft ? sharedEyeLCx : sharedEyeRCx;
-        const arch = evalBezierPath1D(u, 0.1, 1.1, 1.1, 0.1);
-        y += (0.55 - smile) * 3.8 * arch;
+        const apertureCx = isLeft ? 452.0 : 380.0;
+        const eyeXMin = isLeft ? 433.5 : 359.5;
+        const eyeXMax = isLeft ? 472.5 : 398.5;
+        const tEye = Math.max(0, Math.min(1, (x - eyeXMin) / (eyeXMax - eyeXMin)));
+
+        // Neutral blink sits low/relaxed (~239.2); happy smile arches gracefully upward (~234.5)
+        const arch = evalBezierPath1D(tEye, 0.25, 1.05, 1.05, 0.25);
+        y += (0.72 - smile) * 4.4 * arch;
 
         const sideSign = isLeft ? 1 : -1;
-        x = eyeCx + (x - eyeCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
+        x = apertureCx + (x - apertureCx) * (1 - Math.max(0, -ax * sideSign) * 0.08);
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'brow_L' || id === 'brow_R') {
         const isLeft = id === 'brow_L';
@@ -967,13 +1029,23 @@ export class Live2DWebGLRenderer {
 
         [x, y] = applyHeadTransform(x, y, 0.68, 0.64, 0.048);
       } else if (id === 'mouth_closed') {
-        const cx = b.x + b.w * 0.5;
-        const cornerCurve = evalBezierPath1D(u, 1.0, -0.15, -0.15, 1.0);
-        const widthFactor = Math.max(0.55, 0.94 + mouthForm * 0.20 - mouthPucker * 0.28);
+        const cx = 416.0;
+        const tMouth = Math.max(0, Math.min(1, (x - 406.0) / 20.0));
+        const s = (tMouth - 0.5) * 2.0; // -1 at left corner, 0 at center, +1 at right corner
+        const smileAmt = Math.max(0, Math.min(1, (mouthForm - 0.22) / 0.78));
+        const frownAmt = Math.max(0, Math.min(1, (0.22 - mouthForm) / 1.22));
+        const widthFactor = Math.max(0.58, 0.96 + smileAmt * 0.14 - frownAmt * 0.10 - mouthPucker * 0.26);
 
         x = cx + (x - cx) * widthFactor + mouthShiftX;
-        y -= mouthForm * 2.6 * cornerCurve;
-        y -= mouthX * (u - 0.5) * 3.0;
+        if (smileAmt > 0.001) {
+          // Option B: refined gentle cat-mouth (ω) smile — corners lift smoothly, subtle soft dip on lobes
+          const sinPi = Math.sin(s * Math.PI);
+          y += (-2.5 * s * s + 1.40 * sinPi * sinPi) * smileAmt;
+        }
+        if (frownAmt > 0.001) {
+          y += 2.3 * s * s * frownAmt;
+        }
+        y -= mouthX * s * 1.6;
 
         [x, y] = applyHeadTransform(x, y, 0.64, 0.58, 0.048);
       } else if (id === 'mouth_pout') {
@@ -985,12 +1057,15 @@ export class Live2DWebGLRenderer {
         y = cy + (y - cy) * poutScaleY;
         [x, y] = applyHeadTransform(x, y, 0.64, 0.58, 0.048);
       } else if (id === 'mouth_cavity' || id === 'mouth_lip_open') {
-        const cx = b.x + b.w * 0.5;
-        const topY = b.y + b.h * 0.24;
-        const cornerLift = evalBezierPath1D(u, 1.0, 0.0, 0.0, 1.0) * (1 - v * 0.65);
+        const cx = 416.0;
+        const topY = 272.2;
+        const tMouth = Math.max(0, Math.min(1, (x - 403.5) / 25.0));
+        const s = (tMouth - 0.5) * 2.0;
+        const vLip = Math.max(0, Math.min(1, (y - 271.5) / 16.5));
+        const cornerLift = s * s * (1 - vLip * 0.62);
         x = cx + (x - cx) * Math.max(0.45, mouthScaleX) + mouthShiftX;
-        y = topY + (y - topY) * mouthScaleY - mouthForm * 2.6 * cornerLift;
-        y -= mouthX * (u - 0.5) * 2.8;
+        y = topY + (y - topY) * mouthScaleY - mouthForm * 2.5 * cornerLift;
+        y -= mouthX * s * 1.5;
 
         [x, y] = applyHeadTransform(x, y, 0.64, 0.58, 0.048);
       } else if (id === 'mouth_teeth') {
