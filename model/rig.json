@@ -34,8 +34,8 @@
         0.6081730769230769,
         0.6185897435897436
       ],
-      "meshCols": 12,
-      "meshRows": 12,
+      "meshCols": 14,
+      "meshRows": 14,
       "src": "./model/parts/tail.png",
       "bounds": {
         "x": 477,
@@ -56,8 +56,8 @@
         0.5,
         0.1762820512820513
       ],
-      "meshCols": 14,
-      "meshRows": 16,
+      "meshCols": 16,
+      "meshRows": 18,
       "src": "./model/parts/back_hair_center.png",
       "bounds": {
         "x": 281,
@@ -78,8 +78,8 @@
         0.41466346153846156,
         0.20833333333333334
       ],
-      "meshCols": 14,
-      "meshRows": 16,
+      "meshCols": 16,
+      "meshRows": 18,
       "src": "./model/parts/back_hair_outer_R.png",
       "bounds": {
         "x": 127,
@@ -100,8 +100,8 @@
         0.5853365384615384,
         0.20833333333333334
       ],
-      "meshCols": 14,
-      "meshRows": 16,
+      "meshCols": 16,
+      "meshRows": 18,
       "src": "./model/parts/back_hair_outer_L.png",
       "bounds": {
         "x": 463,
@@ -298,8 +298,8 @@
         0.5,
         0.5088141025641025
       ],
-      "meshCols": 16,
-      "meshRows": 10,
+      "meshCols": 18,
+      "meshRows": 12,
       "src": "./model/parts/skirt_ruffle_lower.png",
       "bounds": {
         "x": 200,
@@ -320,8 +320,8 @@
         0.5,
         0.4326923076923077
       ],
-      "meshCols": 14,
-      "meshRows": 10,
+      "meshCols": 16,
+      "meshRows": 12,
       "src": "./model/parts/skirt_ruffle_upper.png",
       "bounds": {
         "x": 229,
@@ -739,8 +739,8 @@
         0.4266826923076923,
         0.11378205128205128
       ],
-      "meshCols": 8,
-      "meshRows": 8,
+      "meshCols": 10,
+      "meshRows": 10,
       "src": "./model/parts/cat_ear_R.png",
       "bounds": {
         "x": 306,
@@ -761,8 +761,8 @@
         0.5733173076923077,
         0.11378205128205128
       ],
-      "meshCols": 8,
-      "meshRows": 8,
+      "meshCols": 10,
+      "meshRows": 10,
       "src": "./model/parts/cat_ear_L.png",
       "bounds": {
         "x": 440,
@@ -871,8 +871,8 @@
         0.5,
         0.20032051282051283
       ],
-      "meshCols": 16,
-      "meshRows": 16,
+      "meshCols": 18,
+      "meshRows": 18,
       "src": "./model/parts/face_base.png",
       "bounds": {
         "x": 340,
@@ -1385,8 +1385,8 @@
         0.5,
         0.22435897435897437
       ],
-      "meshCols": 8,
-      "meshRows": 8,
+      "meshCols": 10,
+      "meshRows": 10,
       "src": "./model/parts/mouth_pout.png",
       "bounds": {
         "x": 401,
@@ -1497,8 +1497,8 @@
         0.4230769230769231,
         0.16826923076923078
       ],
-      "meshCols": 10,
-      "meshRows": 14,
+      "meshCols": 12,
+      "meshRows": 16,
       "src": "./model/parts/hair_side_R.png",
       "bounds": {
         "x": 313,
@@ -1519,8 +1519,8 @@
         0.5769230769230769,
         0.16826923076923078
       ],
-      "meshCols": 10,
-      "meshRows": 14,
+      "meshCols": 12,
+      "meshRows": 16,
       "src": "./model/parts/hair_side_L.png",
       "bounds": {
         "x": 441,
@@ -1541,8 +1541,8 @@
         0.5,
         0.10416666666666667
       ],
-      "meshCols": 14,
-      "meshRows": 14,
+      "meshCols": 16,
+      "meshRows": 16,
       "src": "./model/parts/hair_bangs.png",
       "bounds": {
         "x": 316,
