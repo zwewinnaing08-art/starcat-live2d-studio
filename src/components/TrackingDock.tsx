@@ -155,7 +155,9 @@ export const TrackingDock: React.FC<TrackingDockProps> = ({
                 {telemetry.faceDetected ? (
                   <>
                     <CheckCircle2 className="w-3 h-3" />
-                    {telemetry.fps > 0 ? `${telemetry.fps} FPS` : t.captured}
+                    {telemetry.fps > 0
+                      ? `${telemetry.fps} FPS${telemetry.latencyMs ? ` · ${telemetry.latencyMs.toFixed(0)}ms` : ''}`
+                      : t.captured}
                   </>
                 ) : (
                   t.waitingFace

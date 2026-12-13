@@ -280,6 +280,11 @@ export class WebcamFaceTracker {
   private frameCounter = 0;
   private fpsTimestamp = performance.now();
   private currentFps = 0;
+  private smoothLatencyMs = 0;
+  private eyeClosedStateL = false;
+  private eyeClosedStateR = false;
+  private prevCompBlinkL = 0;
+  private prevCompBlinkR = 0;
 
   private calibration: CalibrationOffsets = { yaw: 0, pitch: 0, roll: 0, mouthOpen: 0 };
   private lastRawPose = { yaw: 0, pitch: 0, roll: 0, mouthOpen: 0 };
@@ -475,6 +480,11 @@ export class WebcamFaceTracker {
       this.lastStepMs = performance.now();
       this.fpsTimestamp = performance.now();
       this.frameCounter = 0;
+      this.smoothLatencyMs = 0;
+      this.eyeClosedStateL = false;
+      this.eyeClosedStateR = false;
+      this.prevCompBlinkL = 0;
+      this.prevCompBlinkR = 0;
       this.consecutiveDetectErrors = 0;
       this.filters.clear();
     } catch (err) {
@@ -489,6 +499,9 @@ export class WebcamFaceTracker {
     this.running = false;
     this.latestLandmarks = [];
     this.filters.clear();
+    this.eyeClosedStateL = false;
+    this.eyeClosedStateR = false;
+    this.smoothLatencyMs = 0;
     this.consecutiveDetectErrors = 0;
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
@@ -512,6 +525,39 @@ export class WebcamFaceTracker {
     return this.running;
   }
 
+  /**
+   * Computes stabilized eye openness using:
+   *  1. Pitch & downward-gaze baseline compensation (prevents false half-blinks when looking down)
+   *  2. Schmitt-trigger hysteresis (close >= 0.56, reopen <= 0.36) to eliminate eyelid chatter
+   *  3. Smooth relaxed-open deadzone (< 0.12) & realistic half-blink mapping
+   */
+  private evalStabilizedEyeOpen(
+    compBlink: number,
+    wide: number,
+    wasClosed: boolean
+  ): { open: number; closed: boolean } {
+    const CLOSE_THRESH = 0.56;
+    const OPEN_THRESH = 0.36;
+    let isClosed = wasClosed;
+    if (!wasClosed && compBlink >= CLOSE_THRESH) {
+      isClosed = true;
+    } else if (wasClosed && compBlink <= OPEN_THRESH) {
+      isClosed = false;
+    }
+
+    if (isClosed) {
+      // Cleanly closed until dropping back below OPEN_THRESH
+      const reopenLead = Math.max(0, (OPEN_THRESH + 0.12 - compBlink) / 0.12);
+      return { open: clamp(reopenLead * 0.04, 0, 0.05), closed: true };
+    }
+
+    // Deadzone below 0.12 prevents subtle open-eye noise flutter
+    const effectiveBlink = compBlink <= 0.12 ? 0 : (compBlink - 0.12) / (CLOSE_THRESH - 0.12);
+    const shaped = Math.pow(clamp(effectiveBlink, 0, 1), 1.15);
+    const open = clamp(1.0 - shaped * 0.78 + wide * 0.40, 0.14, 1.25);
+    return { open, closed: false };
+  }
+
   public step(
     config: FaceTrackingConfig
   ): { params: Partial<ParamValues> | null; telemetry: TrackingTelemetry } {
@@ -529,6 +575,8 @@ export class WebcamFaceTracker {
         telemetry: {
           active: this.running,
           fps: this.currentFps,
+          latencyMs: this.smoothLatencyMs,
+          delegate: this.activeDelegate,
           faceDetected: false,
           confidence: 0,
           headYaw: 0,
@@ -548,6 +596,8 @@ export class WebcamFaceTracker {
         telemetry: {
           active: true,
           fps: this.currentFps,
+          latencyMs: Number(this.smoothLatencyMs.toFixed(1)),
+          delegate: this.activeDelegate,
           faceDetected: this.latestLandmarks.length > 0,
           confidence: this.latestLandmarks.length > 0 ? 0.96 : 0,
           headYaw: this.smoothed.ParamAngleX ?? 0,
@@ -570,6 +620,7 @@ export class WebcamFaceTracker {
       this.fpsTimestamp = now;
     }
 
+    const inferStart = performance.now();
     let result;
     try {
       const ts = this.nextTimestampMs(now);
@@ -586,6 +637,8 @@ export class WebcamFaceTracker {
         telemetry: {
           active: true,
           fps: this.currentFps,
+          latencyMs: Number(this.smoothLatencyMs.toFixed(1)),
+          delegate: this.activeDelegate,
           faceDetected: false,
           confidence: 0,
           headYaw: 0,
@@ -606,11 +659,16 @@ export class WebcamFaceTracker {
 
     if (!hasFace) {
       this.latestLandmarks = [];
+      const elapsedMs = performance.now() - inferStart;
+      this.smoothLatencyMs =
+        this.smoothLatencyMs === 0 ? elapsedMs : this.smoothLatencyMs * 0.8 + elapsedMs * 0.2;
       return {
         params: null,
         telemetry: {
           active: true,
           fps: this.currentFps,
+          latencyMs: Number(this.smoothLatencyMs.toFixed(1)),
+          delegate: this.activeDelegate,
           faceDetected: false,
           confidence: 0,
           headYaw: 0,
@@ -654,18 +712,54 @@ export class WebcamFaceTracker {
     const pitchDeg = clamp(-(rawPitch - this.calibration.pitch) * 1.28 * headSens, -30, 30);
     const rollDeg = clamp((rawRoll - this.calibration.roll) * 1.08 * headSens * mirrorSign, -30, 30);
 
-    // Eyes
-    const blinkL = bs.eyeBlinkLeft ?? 0;
-    const blinkR = bs.eyeBlinkRight ?? 0;
+    // Eyes: Pitch & downward-gaze baseline compensation + Schmitt hysteresis + bilateral stabilization
+    const rawBlinkL = bs.eyeBlinkLeft ?? 0;
+    const rawBlinkR = bs.eyeBlinkRight ?? 0;
     const wideL = bs.eyeWideLeft ?? 0;
     const wideR = bs.eyeWideRight ?? 0;
     const squintL = bs.eyeSquintLeft ?? 0;
     const squintR = bs.eyeSquintRight ?? 0;
+    const lookDownL = bs.eyeLookDownLeft ?? 0;
+    const lookDownR = bs.eyeLookDownRight ?? 0;
 
-    const rawEyeOpenL = clamp(1 - blinkL * 1.38 * eyeSens + wideL * 0.42, 0, 1.25);
-    const rawEyeOpenR = clamp(1 - blinkR * 1.38 * eyeSens + wideR * 0.42, 0, 1.25);
-    const mappedEyeLOpen = config.mirror ? rawEyeOpenR : rawEyeOpenL;
-    const mappedEyeROpen = config.mirror ? rawEyeOpenL : rawEyeOpenR;
+    // Subtract downward-gaze & pitch-down bleed so looking at keyboard/screen doesn't trigger false blinks
+    const pitchDownLeak = Math.max(0, -pitchDeg / 30) * 0.16;
+    let compBlinkL = clamp((rawBlinkL - lookDownL * 0.28 - pitchDownLeak) * (0.95 + eyeSens * 0.28), 0, 1.2);
+    let compBlinkR = clamp((rawBlinkR - lookDownR * 0.28 - pitchDownLeak) * (0.95 + eyeSens * 0.28), 0, 1.2);
+
+    // Soft bilateral coupling when both eyes move similarly (preserves crisp winks when diff >= 0.22!)
+    const blinkDiff = Math.abs(compBlinkL - compBlinkR);
+    if (blinkDiff < 0.15) {
+      const avg = (compBlinkL + compBlinkR) * 0.5;
+      const coupleW = (1 - blinkDiff / 0.15) * 0.42;
+      compBlinkL = compBlinkL * (1 - coupleW) + avg * coupleW;
+      compBlinkR = compBlinkR * (1 - coupleW) + avg * coupleW;
+    }
+
+    const resL = this.evalStabilizedEyeOpen(compBlinkL, wideL, this.eyeClosedStateL);
+    const resR = this.evalStabilizedEyeOpen(compBlinkR, wideR, this.eyeClosedStateR);
+    this.eyeClosedStateL = resL.closed;
+    this.eyeClosedStateR = resR.closed;
+
+    const blinkSpeedL = Math.abs(compBlinkL - this.prevCompBlinkL) / dt;
+    const blinkSpeedR = Math.abs(compBlinkR - this.prevCompBlinkR) / dt;
+    this.prevCompBlinkL = compBlinkL;
+    this.prevCompBlinkR = compBlinkR;
+
+    const mappedEyeLOpen = config.mirror ? resR.open : resL.open;
+    const mappedEyeROpen = config.mirror ? resL.open : resR.open;
+
+    // Independent Lower Eyelid control (squint + cheek-squint raises lower lid; eyeWide drops lower lid)
+    const rawLowerLidL = clamp(
+      squintL * 0.85 + (bs.cheekSquintLeft ?? 0) * 0.32 - wideL * 0.55,
+      -0.8,
+      1.0
+    );
+    const rawLowerLidR = clamp(
+      squintR * 0.85 + (bs.cheekSquintRight ?? 0) * 0.32 - wideR * 0.55,
+      -0.8,
+      1.0
+    );
 
     const smileScoreL = clamp((bs.mouthSmileLeft ?? 0) * 0.72 + squintL * 0.65, 0, 1);
     const smileScoreR = clamp((bs.mouthSmileRight ?? 0) * 0.72 + squintR * 0.65, 0, 1);
@@ -678,7 +772,7 @@ export class WebcamFaceTracker {
     const gazeX = clamp(((lookOutR - lookInR) + (lookInL - lookOutL)) * 0.95 * eyeSens * mirrorSign, -1, 1);
 
     const lookUp = ((bs.eyeLookUpLeft ?? 0) + (bs.eyeLookUpRight ?? 0)) * 0.5;
-    const lookDown = ((bs.eyeLookDownLeft ?? 0) + (bs.eyeLookDownRight ?? 0)) * 0.5;
+    const lookDown = (lookDownL + lookDownR) * 0.5;
     const gazeY = clamp((lookUp - lookDown) * 1.35 * eyeSens, -1, 1);
 
     // Eyebrows (Y + Angle + Form)
@@ -694,10 +788,16 @@ export class WebcamFaceTracker {
     const rawBrowLForm = clamp((browUpL + browUpInner * 0.5 - browDownL) * 0.85, -1, 1);
     const rawBrowRForm = clamp((browUpR + browUpInner * 0.5 - browDownR) * 0.85, -1, 1);
 
-    // VBridger Extended Mouth & Cheek ARKit Channels
+    // VBridger Extended Mouth & Cheek ARKit Channels + Independent L/R Mouth Corners
     const mouthOpenY = clamp((rawJaw - this.calibration.mouthOpen * 0.5) * 1.78 * mouthSens, 0, 1);
-    const smileAvg = ((bs.mouthSmileLeft ?? 0) + (bs.mouthSmileRight ?? 0)) * 0.5;
-    const frownAvg = ((bs.mouthFrownLeft ?? 0) + (bs.mouthFrownRight ?? 0)) * 0.5;
+    const smileLVal = bs.mouthSmileLeft ?? 0;
+    const smileRVal = bs.mouthSmileRight ?? 0;
+    const frownLVal = bs.mouthFrownLeft ?? 0;
+    const frownRVal = bs.mouthFrownRight ?? 0;
+    const smileAvg = (smileLVal + smileRVal) * 0.5;
+    const frownAvg = (frownLVal + frownRVal) * 0.5;
+    const rawCornerL = clamp((smileLVal * 1.25 - frownLVal * 1.1) * mouthSens, -1, 1);
+    const rawCornerR = clamp((smileRVal * 1.25 - frownRVal * 1.1) * mouthSens, -1, 1);
     const pucker = clamp((bs.mouthPucker ?? 0) * 1.45 * mouthSens, 0, 1);
     const funnel = clamp((bs.mouthFunnel ?? 0) * 1.55 * mouthSens, 0, 1);
     const mouthSide = ((bs.mouthRight ?? 0) - (bs.mouthLeft ?? 0)) * 1.5 * mirrorSign;
@@ -714,6 +814,8 @@ export class WebcamFaceTracker {
       ParamBodyAngleZ: clamp(rollDeg * 0.4, -12, 12),
       ParamEyeLOpen: mappedEyeLOpen,
       ParamEyeROpen: mappedEyeROpen,
+      ParamEyeLLowerLid: config.mirror ? rawLowerLidR : rawLowerLidL,
+      ParamEyeRLowerLid: config.mirror ? rawLowerLidL : rawLowerLidR,
       ParamEyeLSmile: config.mirror ? smileScoreR : smileScoreL,
       ParamEyeRSmile: config.mirror ? smileScoreL : smileScoreR,
       ParamEyeBallX: gazeX,
@@ -726,6 +828,8 @@ export class WebcamFaceTracker {
       ParamBrowRForm: config.mirror ? rawBrowLForm : rawBrowRForm,
       ParamMouthOpenY: mouthOpenY,
       ParamMouthForm: mouthForm,
+      ParamMouthCornerL: config.mirror ? rawCornerR : rawCornerL,
+      ParamMouthCornerR: config.mirror ? rawCornerL : rawCornerR,
       ParamMouthFunnel: funnel,
       ParamMouthPucker: pucker,
       ParamMouthX: clamp(mouthSide, -1, 1),
@@ -739,9 +843,14 @@ export class WebcamFaceTracker {
     for (const key of Object.keys(target) as ParamId[]) {
       const val = target[key]!;
       let f = this.filters.get(key);
+      const isBlinkChannel = key === 'ParamEyeLOpen' || key === 'ParamEyeROpen';
       const isSnappy = key.includes('Eye') || key.includes('Mouth');
-      const minC = isSnappy ? baseMinCutoff * 1.65 : baseMinCutoff;
-      const beta = isSnappy ? baseBeta * 1.8 : baseBeta;
+      // Adaptive fast cutoff during active blinks (zero sluggishness) + steady cutoff at rest
+      const blinkBoost = isBlinkChannel
+        ? 1 + Math.min(2.2, (key === 'ParamEyeLOpen' ? blinkSpeedL : blinkSpeedR) * 0.45)
+        : 1;
+      const minC = (isSnappy ? baseMinCutoff * 1.65 : baseMinCutoff) * blinkBoost;
+      const beta = (isSnappy ? baseBeta * 1.8 : baseBeta) * blinkBoost;
       if (!f) {
         f = new OneEuroFilter(minC, beta);
         this.filters.set(key, f);
@@ -751,19 +860,25 @@ export class WebcamFaceTracker {
       this.smoothed[key] = f.filter(val, dt);
     }
 
+    const elapsedMs = performance.now() - inferStart;
+    this.smoothLatencyMs =
+      this.smoothLatencyMs === 0 ? elapsedMs : this.smoothLatencyMs * 0.8 + elapsedMs * 0.2;
+
     return {
       params: this.smoothed,
       telemetry: {
         active: true,
         fps: this.currentFps,
+        latencyMs: Number(this.smoothLatencyMs.toFixed(1)),
+        delegate: this.activeDelegate,
         faceDetected: true,
         confidence: 0.97,
         headYaw: yawDeg,
         headPitch: pitchDeg,
         headRoll: rollDeg,
         jawOpen: mouthOpenY,
-        eyeBlinkL: blinkL,
-        eyeBlinkR: blinkR,
+        eyeBlinkL: compBlinkL,
+        eyeBlinkR: compBlinkR,
       },
     };
   }

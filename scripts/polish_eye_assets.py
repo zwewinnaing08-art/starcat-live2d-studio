@@ -577,6 +577,79 @@ def build_mouth_open_parts(cav_b, ton_b, lip_b):
     return cav_out, ton_out, lip_out
 
 
+def build_mouth_pout(bounds):
+    """
+    4x soft painterly rounded oval mouth for U (pucker) & O (funnel) vowels and shy pout:
+      - Smooth dainty anime O/U aperture centered at (416.0, 278.6), zero peach/black halo
+      - Warm berry-rose interior fading into soft coral inner lip tint
+      - Tapered warm rose-brown painterly lip rim matching mouth_closed / mouth_lip_open
+    """
+    cx0, cy0 = 416.0, 278.6
+    rx, ry = 6.4, 6.8
+    out_w, out_h = bounds['w'] * OUT_SCALE, bounds['h'] * OUT_SCALE
+    hi_sc = OUT_SCALE * SUPER
+
+    # Smooth slightly heart-softened anime oval contour
+    steps = 96
+    oval_pts = []
+    for i in range(steps):
+        ang = (i / steps) * 2.0 * math.pi
+        ca, sa = math.cos(ang), math.sin(ang)
+        # Subtle cute upper-lip bow dip and slightly fuller lower curve
+        bow = -0.35 * max(0.0, -sa) ** 3 * (1.0 - ca * ca)
+        px = cx0 + ca * rx * (1.0 + 0.05 * sa)
+        py = cy0 + sa * ry - bow
+        oval_pts.append((px, py))
+
+    # Interior cavity alpha
+    cav_hi = Image.new('L', (bounds['w'] * hi_sc, bounds['h'] * hi_sc), 0)
+    ImageDraw.Draw(cav_hi).polygon(to_local(oval_pts, bounds, hi_sc), fill=255)
+    cav_a = cav_hi.resize((out_w, out_h), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=0.85))
+    capx = cav_a.load()
+
+    # Tapered painterly outer lip rim (slightly stronger on upper lip, delicate on lower lip)
+    closed_ring = oval_pts + [oval_pts[0]]
+    hws = []
+    for i in range(len(closed_ring)):
+        ang = (i / steps) * 2.0 * math.pi
+        sa = math.sin(ang)
+        # Upper arc (sa < 0) thicker (0.58px), lower arc softer (0.34px)
+        upper_w = 0.50 - 0.50 * sa
+        hws.append(0.32 + 0.28 * upper_w)
+    rim_poly = ribbon_polygon(closed_ring, hws)
+    rim_hi = Image.new('L', (bounds['w'] * hi_sc, bounds['h'] * hi_sc), 0)
+    ImageDraw.Draw(rim_hi).polygon(to_local(rim_poly, bounds, hi_sc), fill=222)
+    rim_a = rim_hi.resize((out_w, out_h), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=0.82))
+    rapx = rim_a.load()
+
+    out = Image.new('RGBA', (out_w, out_h))
+    opx = out.load()
+    bx, by = bounds['x'], bounds['y']
+    for py in range(out_h):
+        cy = by + (py + 0.5) / OUT_SCALE
+        gt = max(0.0, min(1.0, (cy - (cy0 - ry)) / (2.0 * ry)))
+        for px_i in range(out_w):
+            cx = bx + (px_i + 0.5) / OUT_SCALE
+            ca_f = capx[px_i, py] / 255.0
+            ra_f = rapx[px_i, py] / 255.0
+
+            # Warm berry cavity + soft coral-pink tongue/lower inner reflection
+            d_ton = math.hypot((cx - cx0) / 4.8, (cy - (cy0 + 3.4)) / 3.8)
+            ton_f = smoothstep(1.15, 0.45, d_ton) * 0.58
+            cr = (138 + gt * 48) * (1.0 - ton_f) + 242 * ton_f
+            cg = (58 + gt * 36) * (1.0 - ton_f) + 148 * ton_f
+            cb = (72 + gt * 32) * (1.0 - ton_f) + 160 * ton_f
+
+            # Composite rim over cavity with clean non-premultiplied RGB (zero dark edge halo!)
+            out_a = min(1.0, ra_f + ca_f * (1.0 - ra_f))
+            w_rim = ra_f / max(out_a, 1e-5)
+            r = int(round(cr * (1.0 - w_rim) + 126 * w_rim))
+            g = int(round(cg * (1.0 - w_rim) + 68 * w_rim))
+            b = int(round(cb * (1.0 - w_rim) + 74 * w_rim))
+            opx[px_i, py] = (r, g, b, int(round(out_a * 255.0)))
+    return out
+
+
 def main():
     master_im = Image.open(MASTER_PATH).convert('RGBA')
     with open(RIG_PATH, 'r', encoding='utf-8') as f:
@@ -626,12 +699,40 @@ def main():
         pm[f'eye_{side}_crease']['meshCols'] = 12
         pm[f'eye_{side}_closed']['meshCols'] = 12
 
+    # Phase 2 mesh density refinements for smoother 2.5D head turns & 3-stage hair/cloth physics
+    pm['face_base']['meshCols'] = 18
+    pm['face_base']['meshRows'] = 18
+    pm['hair_bangs']['meshCols'] = 16
+    pm['hair_bangs']['meshRows'] = 16
+    pm['hair_side_R']['meshCols'] = 12
+    pm['hair_side_R']['meshRows'] = 16
+    pm['hair_side_L']['meshCols'] = 12
+    pm['hair_side_L']['meshRows'] = 16
+    pm['back_hair_center']['meshCols'] = 16
+    pm['back_hair_center']['meshRows'] = 18
+    pm['back_hair_outer_R']['meshCols'] = 16
+    pm['back_hair_outer_R']['meshRows'] = 18
+    pm['back_hair_outer_L']['meshCols'] = 16
+    pm['back_hair_outer_L']['meshRows'] = 18
+    pm['cat_ear_R']['meshCols'] = 10
+    pm['cat_ear_R']['meshRows'] = 10
+    pm['cat_ear_L']['meshCols'] = 10
+    pm['cat_ear_L']['meshRows'] = 10
+    pm['tail']['meshCols'] = 14
+    pm['tail']['meshRows'] = 14
+    pm['skirt_ruffle_lower']['meshCols'] = 18
+    pm['skirt_ruffle_lower']['meshRows'] = 12
+    pm['skirt_ruffle_upper']['meshCols'] = 16
+    pm['skirt_ruffle_upper']['meshRows'] = 12
+
     pm['mouth_closed']['meshCols'] = 16
     pm['mouth_closed']['meshRows'] = 4
     pm['mouth_cavity']['meshCols'] = 12
     pm['mouth_cavity']['meshRows'] = 8
     pm['mouth_lip_open']['meshCols'] = 12
     pm['mouth_lip_open']['meshRows'] = 8
+    pm['mouth_pout']['meshCols'] = 10
+    pm['mouth_pout']['meshRows'] = 10
 
     for side in ('R', 'L'):
         parts = [
@@ -652,6 +753,9 @@ def main():
 
     mc = build_mouth_closed(pm['mouth_closed']['bounds'])
     mc.save(os.path.join(PARTS_DIR, 'mouth_closed.png'), 'PNG')
+    mp = build_mouth_pout(pm['mouth_pout']['bounds'])
+    mp.save(os.path.join(PARTS_DIR, 'mouth_pout.png'), 'PNG')
+    print(f'Saved {"mouth_pout":22s} -> {mp.size[0]}x{mp.size[1]}')
     cav, ton, lip = build_mouth_open_parts(
         pm['mouth_cavity']['bounds'],
         pm['mouth_tongue']['bounds'],
@@ -664,7 +768,7 @@ def main():
     with open(RIG_PATH, 'w', encoding='utf-8') as f:
         json.dump(rig, f, ensure_ascii=False, indent=2)
         f.write('\n')
-    print('Updated public/model/rig.json with master_front.png-calibrated eye bounds.')
+    print('Updated public/model/rig.json with Phase 2 mesh densities and 4x mouth_pout.')
 
 
 if __name__ == '__main__':

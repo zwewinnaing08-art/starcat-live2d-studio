@@ -4,6 +4,7 @@ import {
   createDefaultParams,
   EXPRESSION_PRESETS,
   STUDIO_CHARACTERS,
+  VOWEL_PRESETS,
   type FaceTrackingConfig,
   type ParamId,
   type ParamValues,
@@ -149,6 +150,18 @@ export function App() {
     telemetry: TrackingTelemetry;
     landmarks: Array<{ x: number; y: number; z: number }>;
   } | null>(null);
+  const lastTrackedParamsRef = useRef<Partial<ParamValues>>({});
+  const trackingBlendRef = useRef(0);
+  const perfStatsRef = useRef({
+    renderFps: 60,
+    avgRenderMs: 0,
+    p95RenderMs: 0,
+    minFps: 999,
+    maxPhysicsAbs: 0,
+    nanDetected: false,
+    frameSamples: [] as number[],
+  });
+  const [qaHud, setQaHud] = useState<string | null>(null);
 
   const isMobileRef = useRef(isMobile);
   isMobileRef.current = isMobile;
@@ -275,7 +288,7 @@ export function App() {
     return () => window.removeEventListener('pointermove', onPointerMove);
   }, []);
 
-  // Optional showcase demo bridge (inert unless explicitly invoked)
+  // Optional showcase demo bridge + inert URL-query QA harness (?qa=<scenario>)
   useEffect(() => {
     const win = window as unknown as Record<string, unknown>;
     win.__studioDemo = {
@@ -298,6 +311,8 @@ export function App() {
           telemetry: payload.telemetry ?? {
             active: true,
             fps: 30,
+            latencyMs: 6.2,
+            delegate: 'GPU',
             faceDetected: true,
             confidence: 0.98,
             headYaw: 0,
@@ -312,13 +327,281 @@ export function App() {
         setTrackingMode('webcam');
         setTrackingConfig((c) => ({ ...c, privacyMode: true, showLandmarks: true }));
       },
+      setParams: (patch: Partial<ParamValues>) => {
+        targetExprRef.current = null;
+        Object.assign(manualParamsRef.current, patch);
+        setTrackingMode('manual');
+      },
+      setExpression: (id: string) => {
+        const preset = EXPRESSION_PRESETS.find((e) => e.id === id);
+        if (preset) {
+          setActiveExpressionId(id);
+          Object.assign(manualParamsRef.current, preset.params);
+        }
+      },
+      setVowel: (id: VowelPreset['id']) => {
+        const v = VOWEL_PRESETS.find((item) => item.id === id);
+        if (v) {
+          setActiveVowelId(id);
+          Object.assign(manualParamsRef.current, v.params);
+        }
+      },
       setRenderView: (zoom: number, panX = 0, panY = -0.06) => {
         setRenderOptions((p) => ({ ...p, zoom, panX, panY }));
       },
       setCursorTarget: (x: number, y: number) => {
         cursorTargetRef.current = { x, y };
       },
+      getMetrics: () => {
+        const st = perfStatsRef.current;
+        const perfMem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+        return {
+          renderFps: st.renderFps,
+          minFps: st.minFps === 999 ? st.renderFps : st.minFps,
+          avgRenderMs: Number(st.avgRenderMs.toFixed(2)),
+          p95RenderMs: Number(st.p95RenderMs.toFixed(2)),
+          maxPhysicsAbs: Number(st.maxPhysicsAbs.toFixed(3)),
+          nanDetected: st.nanDetected,
+          heapMB: perfMem ? Number((perfMem.usedJSHeapSize / 1_048_576).toFixed(1)) : null,
+          params: { ...liveParamsRef.current },
+        };
+      },
     };
+
+    // Inert unless ?qa=<scenario> is explicitly present in URL (used for reproducible visual & stress QA)
+    const qaCase = new URLSearchParams(window.location.search).get('qa');
+    let qaTimer = 0;
+    if (qaCase) {
+      const applyStaticPose = (
+        patch: Partial<ParamValues>,
+        zoom = 2.15,
+        panY = -0.66,
+        panX = 0,
+        disableBlink = true
+      ) => {
+        const def = createDefaultParams();
+        manualParamsRef.current = { ...def, ...patch };
+        targetExprRef.current = null;
+        setTrackingMode('manual');
+        if (disableBlink) {
+          setPhysicsConfig((c) => ({ ...c, autoBlink: false }));
+        }
+        setRenderOptions((p) => ({ ...p, zoom, panX, panY }));
+      };
+
+      const exprParams = (id: string) =>
+        EXPRESSION_PRESETS.find((e) => e.id === id)?.params ?? {};
+      const vowelParams = (id: VowelPreset['id']) =>
+        VOWEL_PRESETS.find((v) => v.id === id)?.params ?? {};
+
+      if (qaCase === 'front_closeup') {
+        applyStaticPose({}, 1.88, -0.48);
+      } else if (qaCase === 'extreme_right') {
+        applyStaticPose({ ParamAngleX: 30, ParamBodyAngleX: 12, ParamEyeBallX: 0.35 }, 1.88, -0.48);
+      } else if (qaCase === 'extreme_left') {
+        applyStaticPose({ ParamAngleX: -30, ParamBodyAngleX: -12, ParamEyeBallX: -0.35 }, 1.88, -0.48);
+      } else if (qaCase === 'diag_up_right') {
+        applyStaticPose(
+          {
+            ParamAngleX: 28,
+            ParamAngleY: 24,
+            ParamAngleZ: 15,
+            ParamBodyAngleX: 10,
+            ParamBodyAngleY: 8,
+            ParamBodyAngleZ: 7,
+            ParamEyeBallX: 0.45,
+            ParamEyeBallY: 0.55,
+          },
+          1.85,
+          -0.46
+        );
+      } else if (qaCase === 'diag_down_left') {
+        applyStaticPose(
+          {
+            ParamAngleX: -28,
+            ParamAngleY: -24,
+            ParamAngleZ: -15,
+            ParamBodyAngleX: -10,
+            ParamBodyAngleY: -8,
+            ParamBodyAngleZ: -7,
+            ParamEyeBallX: -0.45,
+            ParamEyeBallY: -0.55,
+          },
+          1.85,
+          -0.46
+        );
+      } else if (qaCase === 'wink_half') {
+        applyStaticPose(
+          {
+            ParamEyeLOpen: 0,
+            ParamEyeLSmile: 0.95,
+            ParamEyeROpen: 0.52,
+            ParamEyeRLowerLid: 0.28,
+            ParamEyeBallX: -0.72,
+            ParamEyeBallY: -0.48,
+            ParamMouthForm: 0.65,
+            ParamMouthCornerL: 0.52,
+            ParamMouthCornerR: 0.1,
+            ParamCheek: 0.55,
+          },
+          2.05,
+          -0.54
+        );
+      } else if (qaCase === 'vowel_a') {
+        applyStaticPose(vowelParams('A'), 2.15, -0.56);
+      } else if (qaCase === 'vowel_i') {
+        applyStaticPose(vowelParams('I'), 2.15, -0.56);
+      } else if (qaCase === 'vowel_u') {
+        applyStaticPose(vowelParams('U'), 2.15, -0.56);
+      } else if (qaCase === 'vowel_e') {
+        applyStaticPose(vowelParams('E'), 2.15, -0.56);
+      } else if (qaCase === 'vowel_o') {
+        applyStaticPose(vowelParams('O'), 2.15, -0.56);
+      } else if (qaCase === 'combo_happy_cat') {
+        applyStaticPose(
+          {
+            ...exprParams('happy'),
+            ParamAngleX: 18,
+            ParamAngleY: 10,
+            ParamAngleZ: 12,
+            ParamBodyAngleX: 7,
+            ParamBodyAngleZ: 5,
+          },
+          1.92,
+          -0.48
+        );
+      } else if (qaCase === 'combo_smug') {
+        applyStaticPose(
+          {
+            ...exprParams('smug'),
+            ParamAngleX: -18,
+            ParamAngleY: -6,
+            ParamAngleZ: -10,
+            ParamBodyAngleX: -7,
+            ParamBodyAngleZ: -5,
+          },
+          1.92,
+          -0.48
+        );
+      } else if (qaCase === 'combo_shy') {
+        applyStaticPose(
+          {
+            ...exprParams('shy'),
+            ParamAngleX: 12,
+            ParamAngleY: -10,
+            ParamAngleZ: 10,
+          },
+          1.92,
+          -0.48
+        );
+      } else if (qaCase === 'whip_physics' || qaCase === 'stress' || qaCase === 'tracking_loss') {
+        const startMs = performance.now();
+        setRenderOptions((p) => ({
+          ...p,
+          zoom: qaCase === 'whip_physics' ? 0.96 : 1.15,
+          panX: 0,
+          panY: qaCase === 'whip_physics' ? -0.05 : -0.18,
+        }));
+        setTrackingMode('webcam');
+        setTrackingConfig((c) => ({ ...c, privacyMode: true, showLandmarks: true }));
+
+        qaTimer = window.setInterval(() => {
+          const sec = (performance.now() - startMs) / 1000;
+          if (qaCase === 'tracking_loss') {
+            // 0..2.2s tracked angled pose -> 2.2..4.4s face lost (graceful decay!) -> 4.4s+ recovered
+            const lost = sec >= 2.2 && sec < 4.4;
+            mockTrackingRef.current = {
+              enabled: true,
+              params: lost
+                ? {}
+                : {
+                    ParamAngleX: 24,
+                    ParamAngleY: 12,
+                    ParamAngleZ: 12,
+                    ParamBodyAngleX: 9,
+                    ParamBodyAngleZ: 6,
+                    ParamEyeLOpen: sec % 1.4 < 0.16 ? 0 : 1,
+                    ParamEyeROpen: sec % 1.4 < 0.16 ? 0 : 1,
+                    ParamMouthOpenY: 0.45,
+                    ParamMouthForm: 0.7,
+                  },
+              telemetry: {
+                active: true,
+                fps: 30,
+                latencyMs: 7.4,
+                delegate: 'GPU',
+                faceDetected: !lost,
+                confidence: lost ? 0 : 0.98,
+                headYaw: lost ? 0 : 24,
+                headPitch: lost ? 0 : 12,
+                headRoll: lost ? 0 : 12,
+                jawOpen: lost ? 0 : 0.45,
+                eyeBlinkL: sec % 1.4 < 0.16 ? 1 : 0,
+                eyeBlinkR: sec % 1.4 < 0.16 ? 1 : 0,
+              },
+              landmarks: [],
+            };
+          } else {
+            // Rapid whip turns, multi-axis sweep, rapid blinks & vowel cycle
+            const phase = sec * (qaCase === 'whip_physics' ? 3.8 : 2.9);
+            const yaw = Math.sin(phase) * 30;
+            const pitch = Math.cos(phase * 0.77) * 22;
+            const roll = Math.sin(phase * 0.63 + 0.5) * 18;
+            const blinkPulse = (sec % 0.65) < 0.11 ? 0 : 1;
+            const vowelIdx = Math.floor(sec * 1.6) % VOWEL_PRESETS.length;
+            const vP = VOWEL_PRESETS[vowelIdx].params;
+            mockTrackingRef.current = {
+              enabled: true,
+              params: {
+                ...vP,
+                ParamAngleX: yaw,
+                ParamAngleY: pitch,
+                ParamAngleZ: roll,
+                ParamBodyAngleX: yaw * 0.4,
+                ParamBodyAngleY: pitch * 0.3,
+                ParamBodyAngleZ: roll * 0.45,
+                ParamEyeLOpen: blinkPulse,
+                ParamEyeROpen: qaCase === 'stress' && Math.floor(sec) % 3 === 0 ? 1 : blinkPulse,
+                ParamEyeBallX: Math.sin(phase * 1.2) * 0.85,
+                ParamEyeBallY: Math.cos(phase * 0.9) * 0.65,
+              },
+              telemetry: {
+                active: true,
+                fps: 30,
+                latencyMs: 6.8,
+                delegate: 'GPU',
+                faceDetected: true,
+                confidence: 0.98,
+                headYaw: yaw,
+                headPitch: pitch,
+                headRoll: roll,
+                jawOpen: vP.ParamMouthOpenY ?? 0,
+                eyeBlinkL: 1 - blinkPulse,
+                eyeBlinkR: 1 - blinkPulse,
+              },
+              landmarks: [],
+            };
+          }
+        }, 33);
+      }
+
+      const hudPoll = window.setInterval(() => {
+        const st = perfStatsRef.current;
+        const lp = liveParamsRef.current;
+        const perfMem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+        const heapStr = perfMem ? ` | Heap ${(perfMem.usedJSHeapSize / 1_048_576).toFixed(1)}MB` : '';
+        setQaHud(
+          `QA:${qaCase} | Render ${st.renderFps}fps (min ${st.minFps === 999 ? st.renderFps : st.minFps}, avg ${st.avgRenderMs.toFixed(2)}ms, p95 ${st.p95RenderMs.toFixed(2)}ms) | PhysMax ${st.maxPhysicsAbs.toFixed(2)} | NaN:${st.nanDetected ? 'YES' : 'NO'} | HairT:${(lp.ParamHairBack3 ?? 0).toFixed(2)} TailT:${(lp.ParamTailTip ?? 0).toFixed(2)}${heapStr}`
+        );
+      }, 250);
+
+      return () => {
+        window.clearInterval(qaTimer);
+        window.clearInterval(hudPoll);
+        delete win.__studioDemo;
+      };
+    }
+
     return () => {
       delete win.__studioDemo;
     };
@@ -403,12 +686,18 @@ export function App() {
 
     const frame = (now: number) => {
       rafId = requestAnimationFrame(frame);
-      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0.0005), 0.05);
       lastTime = now;
 
       fpsFrames++;
       if (now - fpsTimer >= 600) {
-        setRenderFps(Math.round((fpsFrames * 1000) / (now - fpsTimer)));
+        const curFps = Math.round((fpsFrames * 1000) / (now - fpsTimer));
+        setRenderFps(curFps);
+        const st = perfStatsRef.current;
+        st.renderFps = curFps;
+        if (st.frameSamples.length >= 20 && curFps > 0) {
+          st.minFps = Math.min(st.minFps, curFps);
+        }
         fpsFrames = 0;
         fpsTimer = now;
       }
@@ -434,6 +723,7 @@ export function App() {
       const mode = trackingModeRef.current;
       const working: ParamValues = { ...manualParamsRef.current };
       let allowAutoBlink = true;
+      const allowIdleLife = mode === 'cursor' || mode === 'demo';
 
       if (mode === 'cursor') {
         const cAlpha = 1 - Math.exp(-8.5 * dt);
@@ -472,25 +762,63 @@ export function App() {
       }
 
       let latestTelemetry: TrackingTelemetry | null = null;
+      let trackedIncoming: Partial<ParamValues> | null = null;
+      let faceNowDetected = false;
+
       if (mode === 'webcam' && mockTrackingRef.current?.enabled) {
         const mock = mockTrackingRef.current;
         latestTelemetry = mock.telemetry;
-        allowAutoBlink = false;
-        Object.assign(working, mock.params);
+        faceNowDetected = mock.telemetry.faceDetected;
+        if (faceNowDetected) {
+          trackedIncoming = mock.params;
+        }
         drawLandmarksOverlay(mock.landmarks, trackingConfigRef.current.privacyMode);
       } else if (mode === 'webcam' && trackerRef.current.isRunning()) {
         const { params: tracked, telemetry: tel } = trackerRef.current.step(
           trackingConfigRef.current
         );
         latestTelemetry = tel;
-        if (tracked && tel.faceDetected) {
-          allowAutoBlink = false;
-          Object.assign(working, tracked);
+        faceNowDetected = Boolean(tracked && tel.faceDetected);
+        if (faceNowDetected && tracked) {
+          trackedIncoming = tracked;
         }
         drawLandmarksOverlay(
           trackerRef.current.getLandmarks(),
           trackingConfigRef.current.privacyMode
         );
+      }
+
+      // Graceful tracking-loss decay & smooth re-engagement (zero 1-frame snap when face leaves frame!)
+      if (mode === 'webcam') {
+        if (faceNowDetected && trackedIncoming) {
+          allowAutoBlink = false;
+          const reengageAlpha = 1 - Math.exp(-16 * dt);
+          trackingBlendRef.current = lerp(trackingBlendRef.current, 1, reengageAlpha);
+          for (const key of Object.keys(trackedIncoming) as ParamId[]) {
+            const val = trackedIncoming[key];
+            if (val !== undefined) {
+              lastTrackedParamsRef.current[key] = val;
+            }
+          }
+        } else {
+          // Decay smoothly back to neutral pose over ~0.65s when face is lost
+          trackingBlendRef.current *= Math.exp(-4.5 * dt);
+          if (trackingBlendRef.current < 0.005) {
+            trackingBlendRef.current = 0;
+          }
+        }
+        const blend = trackingBlendRef.current;
+        if (blend > 0.004) {
+          const cached = lastTrackedParamsRef.current;
+          for (const key of Object.keys(cached) as ParamId[]) {
+            const val = cached[key];
+            if (val !== undefined) {
+              working[key] = lerp(working[key], val, blend);
+            }
+          }
+        }
+      } else {
+        trackingBlendRef.current = 0;
       }
 
       if (audioActiveRef.current) {
@@ -500,11 +828,13 @@ export function App() {
         }
       }
 
+      const workStart = performance.now();
       const finalParams = physicsRef.current.update(
         dt,
         working,
         physicsConfigRef.current,
-        allowAutoBlink
+        allowAutoBlink,
+        allowIdleLife
       );
       liveParamsRef.current = finalParams;
 
@@ -530,6 +860,29 @@ export function App() {
         : baseOpts;
 
       rendererRef.current?.render(finalParams, effectiveOpts);
+      const workMs = performance.now() - workStart;
+
+      // Lightweight ring-buffer telemetry for CPU render + physics frame time & physics safety bounds
+      const st = perfStatsRef.current;
+      st.frameSamples.push(workMs);
+      if (st.frameSamples.length > 120) st.frameSamples.shift();
+      st.avgRenderMs = st.avgRenderMs === 0 ? workMs : st.avgRenderMs * 0.92 + workMs * 0.08;
+      if (st.frameSamples.length <= 4 || st.frameSamples.length % 4 === 0) {
+        const sorted = [...st.frameSamples].sort((a, b) => a - b);
+        st.p95RenderMs = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+      }
+      const pCheck = Math.max(
+        Math.abs(finalParams.ParamHairFrontTip ?? 0),
+        Math.abs(finalParams.ParamHairSide3 ?? 0),
+        Math.abs(finalParams.ParamHairBack3 ?? 0),
+        Math.abs(finalParams.ParamTailTip ?? 0),
+        Math.abs(finalParams.ParamSkirtLower ?? 0)
+      );
+      if (Number.isNaN(pCheck) || !Number.isFinite(pCheck)) {
+        st.nanDetected = true;
+      } else if (pCheck > st.maxPhysicsAbs) {
+        st.maxPhysicsAbs = pCheck;
+      }
 
       uiSyncAccum += dt;
       const detectedChanged =
@@ -1049,13 +1402,31 @@ export function App() {
 
             <div className="w-px h-4 mx-1" style={{ background: 'var(--hig-separator)' }} />
 
-            <div className="flex items-center gap-1.5 px-2 text-[11px] font-mono-num text-[var(--md-sys-color-on-surface-variant)]">
+            <div
+              className="flex items-center gap-1.5 px-2 text-[11px] font-mono-num text-[var(--md-sys-color-on-surface-variant)]"
+              title="WebGL2 渲染帧率 (Render FPS)"
+            >
               <span className="w-2 h-2 rounded-full" style={{ background: '#49C936' }} />
               <span>{renderFps} FPS</span>
             </div>
           </div>
         )}
       </main>
+
+      {/* Inert QA Telemetry Banner (strictly hidden unless ?qa=<case> query param is set) */}
+      {qaHud && (
+        <div
+          id="qa-metrics-hud"
+          className="fixed bottom-[60px] left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full text-[11px] font-mono-num font-semibold pointer-events-none whitespace-nowrap"
+          style={{
+            background: 'rgba(10, 16, 28, 0.86)',
+            color: '#76CCF8',
+            border: '1px solid rgba(118, 204, 248, 0.35)',
+          }}
+        >
+          {qaHud}
+        </div>
+      )}
 
       {/* Adaptive Toast Notification (Top on mobile so never blocked by sheets, bottom on desktop) */}
       {toastMsg && (

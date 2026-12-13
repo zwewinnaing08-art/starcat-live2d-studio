@@ -23,6 +23,47 @@ function bernstein3(t: number): [number, number, number, number] {
 
 /**
  * Evaluates a 4x4 Cubic Bezier Warp Deformer (16 control-point delta offsets in pixels)
+ * into a caller-supplied scratch buffer (zero per-vertex heap allocation).
+ */
+export function evalCubicWarpDeltaInto(
+  u: number,
+  v: number,
+  gridDx: Float32Array | number[],
+  gridDy: Float32Array | number[],
+  out: Float32Array
+): void {
+  const su = 1 - u;
+  const su2 = su * su;
+  const u2 = u * u;
+  const bu0 = su2 * su;
+  const bu1 = 3 * su2 * u;
+  const bu2 = 3 * su * u2;
+  const bu3 = u2 * u;
+
+  const sv = 1 - v;
+  const sv2 = sv * sv;
+  const v2 = v * v;
+  const bv0 = sv2 * sv;
+  const bv1 = 3 * sv2 * v;
+  const bv2 = 3 * sv * v2;
+  const bv3 = v2 * v;
+
+  const dx0 = bu0 * gridDx[0] + bu1 * gridDx[1] + bu2 * gridDx[2] + bu3 * gridDx[3];
+  const dx1 = bu0 * gridDx[4] + bu1 * gridDx[5] + bu2 * gridDx[6] + bu3 * gridDx[7];
+  const dx2 = bu0 * gridDx[8] + bu1 * gridDx[9] + bu2 * gridDx[10] + bu3 * gridDx[11];
+  const dx3 = bu0 * gridDx[12] + bu1 * gridDx[13] + bu2 * gridDx[14] + bu3 * gridDx[15];
+
+  const dy0 = bu0 * gridDy[0] + bu1 * gridDy[1] + bu2 * gridDy[2] + bu3 * gridDy[3];
+  const dy1 = bu0 * gridDy[4] + bu1 * gridDy[5] + bu2 * gridDy[6] + bu3 * gridDy[7];
+  const dy2 = bu0 * gridDy[8] + bu1 * gridDy[9] + bu2 * gridDy[10] + bu3 * gridDy[11];
+  const dy3 = bu0 * gridDy[12] + bu1 * gridDy[13] + bu2 * gridDy[14] + bu3 * gridDy[15];
+
+  out[0] = bv0 * dx0 + bv1 * dx1 + bv2 * dx2 + bv3 * dx3;
+  out[1] = bv0 * dy0 + bv1 * dy1 + bv2 * dy2 + bv3 * dy3;
+}
+
+/**
+ * Evaluates a 4x4 Cubic Bezier Warp Deformer (16 control-point delta offsets in pixels)
  * at normalized local ArtMesh coordinates (u, v) in [0, 1]^2.
  *
  * V'(u, v) = V(u, v) + sum_{i=0..3} sum_{j=0..3} B_i(u) * B_j(v) * dP_{j,i}
@@ -60,8 +101,10 @@ export function evalBezierPath1D(
   p2: number,
   p3: number
 ): number {
-  const [b0, b1, b2, b3] = bernstein3(u);
-  return b0 * p0 + b1 * p1 + b2 * p2 + b3 * p3;
+  const s = 1 - u;
+  const s2 = s * s;
+  const u2 = u * u;
+  return s2 * s * p0 + 3 * s2 * u * p1 + 3 * s * u2 * p2 + u2 * u * p3;
 }
 
 /**
@@ -88,17 +131,20 @@ interface PendulumNodeState {
 export class MultiPendulumChain {
   private nodes: PendulumNodeState[];
   private configs: PendulumNodeConfig[];
+  private outBuffer: number[];
 
   constructor(configs: PendulumNodeConfig[]) {
     this.configs = configs;
     this.nodes = configs.map(() => ({ angle: 0, vel: 0, prevAngle: 0 }));
+    this.outBuffer = configs.map(() => 0);
   }
 
   public reset(): void {
-    for (const n of this.nodes) {
-      n.angle = 0;
-      n.vel = 0;
-      n.prevAngle = 0;
+    for (let i = 0; i < this.nodes.length; i++) {
+      this.nodes[i].angle = 0;
+      this.nodes[i].vel = 0;
+      this.nodes[i].prevAngle = 0;
+      this.outBuffer[i] = 0;
     }
   }
 
@@ -118,7 +164,7 @@ export class MultiPendulumChain {
     stiffnessMult = 1,
     dampingMult = 1
   ): number[] {
-    const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
+    const clampedDt = Math.min(Math.max(dt, 0.0005), 0.05);
     const substeps = Math.max(1, Math.min(8, Math.ceil(clampedDt * 120)));
     const h = clampedDt / substeps;
 
@@ -166,7 +212,10 @@ export class MultiPendulumChain {
   }
 
   public getOutputs(): number[] {
-    return this.nodes.map((n, i) => 1.15 * Math.tanh((n.angle * this.configs[i].scale) / 1.15));
+    for (let i = 0; i < this.nodes.length; i++) {
+      this.outBuffer[i] = 1.15 * Math.tanh((this.nodes[i].angle * this.configs[i].scale) / 1.15);
+    }
+    return this.outBuffer;
   }
 }
 

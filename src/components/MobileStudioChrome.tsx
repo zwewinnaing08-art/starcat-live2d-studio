@@ -357,7 +357,11 @@ export const MobileStudioChrome: React.FC<MobileStudioChromeProps> = ({
               className="w-1.5 h-1.5 rounded-full"
               style={{ background: telemetry.faceDetected ? '#6EF24C' : '#FFB4AB' }}
             />
-            {trackingConfig.privacyMode ? t.privacy : telemetry.faceDetected ? `${telemetry.fps || 30}` : t.waitingFace}
+            {trackingConfig.privacyMode
+              ? t.privacy
+              : telemetry.faceDetected
+                ? `${telemetry.fps || 30}fps${telemetry.latencyMs ? `·${telemetry.latencyMs.toFixed(0)}ms` : ''}`
+                : t.waitingFace}
           </div>
         )}
         {!telemetry.active && showPiP && (
